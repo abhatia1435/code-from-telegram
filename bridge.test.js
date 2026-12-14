@@ -305,7 +305,17 @@ test('progress edits one message and preserves topic', async () => {
 })
 
 import { exportFile } from './attachments.js'
-import { linkSync, writeFileSync } from 'node:fs'
+import { linkSync, symlinkSync, writeFileSync } from 'node:fs'
+test('outbox cannot be redirected through a directory link', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'outbox-link-'))
+  t.after(() => rmSync(dir, { recursive: true }))
+  const target = join(dir, 'private')
+  mkdirSync(target)
+  writeFileSync(join(target, 'report.txt'), 'private')
+  const link = join(dir, 'outbox')
+  symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+  await assert.rejects(exportFile(link, 'report.txt'), /Invalid outbox/)
+})
 test('private outbox rejects traversal, linked files, unsupported types and groups', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'outbox-'))
   t.after(() => rmSync(dir, { recursive: true }))

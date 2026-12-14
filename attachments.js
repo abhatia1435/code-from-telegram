@@ -1,5 +1,5 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
-import { join, dirname, resolve } from 'node:path'
+import { join, dirname } from 'node:path'
 
 export const maxBytes = 12 * 1024 * 1024
 // Exports are deliberately limited to files placed directly in the owner's outbox.
@@ -11,13 +11,16 @@ export async function exportFile(outbox, name) {
   ) {
     throw Error('Invalid export name')
   }
-  const path = join(outbox, name)
+  if (!(await lstat(outbox)).isDirectory()) throw Error('Invalid outbox')
+  // Windows can supply a short path for a parent of the outbox.
+  const root = await realpath(outbox)
+  const path = join(root, name)
   const info = await lstat(path)
   if (
     !info.isFile() ||
     info.nlink !== 1 ||
     info.size > maxBytes ||
-    dirname(await realpath(path)) !== resolve(outbox)
+    dirname(await realpath(path)) !== root
   ) {
     throw Error('Invalid export')
   }
