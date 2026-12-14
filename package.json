@@ -1,0 +1,22 @@
+{
+  "name": "code-from-telegram",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@openai/codex": "0.153.4"
+  },
+  "description": "Self-hosted Telegram bot for OpenAI Codex CLI. Run coding tasks, switch sessions and share files from your phone.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abhatia1435/code-from-telegram.git"
+  },
+  "version": "0.1.0",
+  "license": "MIT"
+}

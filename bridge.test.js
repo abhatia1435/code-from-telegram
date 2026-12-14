@@ -1,0 +1,398 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { bridge, sessions } from './bridge.js'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+function fixture(options = {}) {
+  const sends = [],
+    turns = [],
+    keys = []
+  const handle = bridge({
+    owner: 1,
+    group: -10,
+    me: { id: 5, username: 'BridgeBot' },
+    store: sessions(':memory:'),
+    send: (_, s, k) => {
+      sends.push(s)
+      keys.push(k)
+    },
+    run: async (t) => {
+      turns.push(t)
+      t.save(t.id || 'id' + turns.length)
+      return 'ok'
+    },
+    ...options,
+  })
+  return {
+    sends,
+    turns,
+    keys,
+    msg: (text, extra = {}) =>
+      handle({ text, from: { id: 1 }, chat: { id: -10, type: 'group' }, ...extra }),
+  }
+}
+test('reject other senders, groups, anonymous posts, untargeted text and other bots', async () => {
+  const { msg, sends, turns } = fixture()
+  await msg('/new', { from: { id: 2 } })
+  await msg('@BridgeBot hey', { sender_chat: { id: -10 } })
+  await msg('/ask hi', { chat: { id: -11, type: 'group' } })
+  await msg('hi')
+  await msg('/ask@OtherBot hi')
+  assert.deepEqual([sends, turns], [[], []])
+})
+test('resume after restart, isolate topics and DMs', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-test-'))
+  const file = join(dir, 'db')
+  let store = sessions(file)
+  t.after(() => {
+    store.close()
+    rmSync(dir, { recursive: true })
+  })
+  const first = fixture({ store })
+  await first.msg('/ask@bridgebot hello')
+  await first.msg('/new second')
+  await first.msg('/ask follow up')
+  store.close()
+  store = sessions(file)
+  const { msg, sends, turns } = fixture({ store })
+  await msg('/sessions')
+  assert.match(sends[0], /\* 2 · second/)
+  await msg('/use 1')
+  await msg('@BridgeBot hey')
+  await msg('/ask other', { is_topic_message: true, message_thread_id: 6 })
+  await msg('hello', { chat: { type: 'private', id: 1 } })
+  assert.deepEqual(
+    turns.map((t) => t.id),
+    ['id1', undefined, undefined],
+  )
+})
+test('include selected quote, largest photo and caption, no passive history by default', async () => {
+  const { msg, turns } = fixture()
+  await msg('ignore', { from: { id: 2 } })
+  await msg(undefined, {
+    caption: '@bridgebot read',
+    photo: [{ file_id: 'tiny' }, { file_id: 'big' }],
+    quote: { text: 'part' },
+    reply_to_message: { text: 'whole part', photo: [{ file_id: 'quoted' }] },
+  })
+  const [turn] = turns
+  assert.equal(turn.request, 'read')
+  assert.deepEqual(turn.context, { reply: '', selection: 'part', desktop: undefined })
+  assert.deepEqual(
+    turn.files.map(([f]) => f.file_id),
+    ['big'],
+  )
+})
+test('only the owner can bind one group and reply without a mention', async () => {
+  const { msg, turns, sends } = fixture({ group: 0 })
+  await msg('/connect', { from: { id: 2 } })
+  await msg('/ask ignored')
+  assert.equal(sends.length, 0)
+  await msg('/connect@BridgeBot')
+  await msg('/connect', { chat: { type: 'group', id: -12 } })
+  await msg('/ask ignored', { chat: { type: 'group', id: -12 } })
+  await msg('hello', { reply_to_message: { from: { id: 5 } } })
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0].request, 'hello')
+})
+test('busy session can be cancelled only by the owner', async () => {
+  const { msg, sends } = fixture({
+    run: ({ signal }) => new Promise((resolve) => (signal.onabort = () => resolve('discard'))),
+  })
+  const pending = msg('/ask hello')
+  await msg('/use 2')
+  await msg('/cancel', { from: { id: 2 } })
+  await msg('/cancel')
+  await pending
+  assert.equal(sends.length, 2)
+  assert.match(sends[0], /Busy/)
+  assert.match(sends[1], /Stop/)
+})
+test('disconnect suppresses pending group output and blocks new turns after restart', async () => {
+  const store = sessions(':memory:')
+  const { msg, sends } = fixture({
+    store,
+    group: 0,
+    run: ({ signal }) => new Promise((resolve) => (signal.onabort = () => resolve('private'))),
+  })
+  await msg('/connect')
+  const pending = msg('/ask hello')
+  await msg('/disconnect', { chat: { id: 1, type: 'private' } })
+  await pending
+  assert.equal(sends.length, 2)
+  const next = fixture({ store, group: 0 })
+  await next.msg('/ask hello')
+  assert.equal(next.turns.length, 0)
+})
+
+import { callbackMessage, telegram } from './telegram.js'
+import { alerts, limits } from './services.js'
+const dm = { chat: { type: 'private', id: 1 } }
+test('full replies include quoted media, filenames do not define paths, reject executable', async () => {
+  const { msg, turns, sends } = fixture()
+  await msg('/ask check', {
+    reply_to_message: { caption: 'data', document: { file_name: '../a.csv', file_id: 'q' } },
+  })
+  assert.equal(turns[0].context.reply, 'data')
+  assert.equal(turns[0].files[0][1], 'csv')
+  await msg('/ask check', { document: { file_name: 'x.exe' } })
+  assert.match(sends.at(-1), /DOCX/)
+  assert.equal(turns.length, 1)
+})
+test('rename, search message history, archive, restore and confirmed deletion keep stable numbers', async () => {
+  const { msg, sends, keys } = fixture()
+  await msg('/new Test')
+  await msg('/ask needle')
+  await msg('/rename Alpha')
+  await msg('/archive')
+  await msg('/new Beta')
+  await msg('/search NEEDLE')
+  assert.match(sends.at(-1), /Alpha \(archived\)/)
+  await msg(keys.at(-1)[0][0].callback_data)
+  await msg('/delete')
+  const confirm = keys.at(-1)[0][0].callback_data
+  await msg('/confirm invalid')
+  await msg('/sessions')
+  assert.match(sends.at(-1), /Alpha/)
+  await msg(confirm)
+  await msg('/sessions')
+  assert.equal(sends.at(-1), '2 · Beta')
+  await msg('/new Gamma')
+  assert.match(sends.at(-1), /3 · Gamma/)
+})
+test('model and effort validated per session, compaction uses correct thread', async () => {
+  const svc = {
+    busy: () => false,
+    home: () => '/bot',
+    profile: () => 'a',
+    model: 'm',
+    models: async () => [{ name: 'x', efforts: ['high'] }],
+  }
+  const { msg, turns, keys } = fixture({ svc })
+  await msg('/new Model')
+  await msg('/model')
+  await msg(keys.at(-1)[0][0].callback_data)
+  await msg('/effort invalid')
+  await msg(keys.at(-1)[0][0].callback_data)
+  await msg('/ask one')
+  await msg('/compact')
+  assert.equal(turns[1].compact, true)
+  assert.equal(turns[1].id, 'id1')
+  assert.equal(turns[1].effort, 'high')
+  assert.equal(turns[1].model, 'x')
+  assert.equal(turns[1].home, '/bot')
+  await msg('/new Other')
+  await msg('/ask two')
+  assert.equal(turns[2].model, 'm')
+})
+test('only DM can log in or import the one desktop snapshot, accounts have separate history', async () => {
+  let account = 'a',
+    logins = 0
+  const svc = {
+    busy: () => false,
+    home: () => '/bot',
+    profile: () => account,
+    snapshot: async () => ['only'],
+    switchAccount: async () => {
+      logins++
+    },
+  }
+  const { msg, turns, sends } = fixture({ svc })
+  await msg('/login')
+  await msg('/desktop')
+  assert.equal(logins, 0)
+  await msg('/login', dm)
+  assert.equal(logins, 1)
+  await msg('/desktop', dm)
+  await msg('hi', dm)
+  assert.deepEqual(turns[0].context.desktop, ['only'])
+  await msg('again', dm)
+  assert.equal(turns[1].context.desktop, undefined)
+  account = 'b'
+  await msg('/sessions', dm)
+  assert.match(sends.at(-1), /No matching/)
+  account = undefined
+  await msg('never', dm)
+  assert.equal(turns.length, 2)
+})
+test('FIFO uses latest thread id and never runs concurrent jobs', async () => {
+  let release
+  const calls = []
+  const { msg, sends } = fixture({
+    run: async (t) => {
+      calls.push(t)
+      if (calls.length === 1) await new Promise((r) => (release = r))
+      t.save('abc')
+      return 'ok'
+    },
+  })
+  const first = msg('/ask a')
+  await msg('/ask b')
+  await msg('/queue')
+  assert.equal(calls.length, 1)
+  assert.match(sends.at(-1), /b/)
+  release()
+  await first
+  assert.equal(calls[1].id, 'abc')
+})
+test('restart pauses queued jobs and skips interrupted work', async () => {
+  const store = sessions(':memory:')
+  const room = 'test/1/0'
+  store.write(room, { active: 1, list: [{ name: 'one' }] })
+  const job = { room, n: 1, direct: true, profile: 'test', message: dm, request: 'next' }
+  store.write('jobs', { queue: [{ ...job, started: true }, job] })
+  const { msg, turns } = fixture({ store })
+  await msg('hello', dm)
+  assert.equal(turns.length, 0)
+  await msg('/queue resume', dm)
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0].request, 'next')
+})
+test('Codex threshold alerts deduplicate, reset and ignore unrelated buckets', async () => {
+  const sent = [],
+    state = {}
+  for (const [usedPercent, resetsAt] of [
+    [89, 100],
+    [90, 100],
+    [91, 100],
+    [95, 100],
+    [97, 100],
+    [0, 200],
+    [96, 200],
+  ]) {
+    const rows = limits({
+      rateLimitsByLimitId: {
+        codex: { primary: { usedPercent, resetsAt, windowDurationMins: 300 } },
+        other: { primary: { usedPercent: 100 } },
+      },
+    })
+    await alerts(rows, state, (s) => sent.push(s))
+  }
+  assert.equal(sent.length, 4)
+  assert.match(sent[0], /5h · 10% left .*UTC/)
+  assert.match(sent[1], /5% left/)
+  assert.match(sent[2], /available again/)
+  assert.match(sent[3], /4% left/)
+})
+test('callback identity and command restrictions', () => {
+  const q = {
+    from: { id: 1 },
+    message: { from: { id: 5 }, chat: { id: -10 }, message_id: 8 },
+    data: '/use 2',
+  }
+  assert.equal(callbackMessage(q, 1, 5).text, '/use 2')
+  assert.equal(callbackMessage(q, 2, 5), undefined)
+  assert.equal(callbackMessage(q, 1, 6), undefined)
+  assert.equal(callbackMessage({ ...q, data: '/ask hi' }, 1, 5), undefined)
+})
+test('progress edits one message and preserves topic', async () => {
+  const calls = []
+  const { progress } = telegram(async (method, data) => {
+    calls.push({ method, data })
+    return { message_id: 7 }
+  })
+  const display = progress({ chat: { id: -10 }, is_topic_message: true, message_thread_id: 33 }, 1)
+  display.update('file_change')
+  await display.finish('done')
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ['sendMessage', 'editMessageText'],
+  )
+  assert.equal(calls[0].data.message_thread_id, 33)
+  assert.equal(calls[1].data.message_id, 7)
+})
+
+import { exportFile } from './attachments.js'
+import { linkSync, writeFileSync } from 'node:fs'
+test('private outbox rejects traversal, linked files, unsupported types and groups', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'outbox-'))
+  t.after(() => rmSync(dir, { recursive: true }))
+  const path = join(dir, 'report.txt')
+  writeFileSync(path, 'ok')
+  assert.equal(await (await exportFile(dir, 'report.txt')).text(), 'ok')
+  await assert.rejects(exportFile(dir, '../report.txt'))
+  await assert.rejects(exportFile(dir, '.env'))
+  linkSync(path, join(dir, 'copy.txt'))
+  await assert.rejects(exportFile(dir, 'copy.txt'))
+  const files = []
+  const { msg } = fixture({ download: (name) => files.push(name) })
+  await msg('/download report.txt')
+  assert.equal(files.length, 0)
+  await msg('/download report.txt', dm)
+  assert.deepEqual(files, ['report.txt'])
+})
+test('clear pending requests without losing the running job', async () => {
+  let release
+  const store = sessions(':memory:')
+  const { msg } = fixture({ store, run: () => new Promise((r) => (release = r)) })
+  const first = msg('/ask first')
+  await msg('/ask second')
+  await msg('/queue clear')
+  assert.equal(store.read('jobs').queue.length, 1)
+  release('ok')
+  await first
+  assert.equal(store.read('jobs').queue.length, 0)
+})
+test('usage alert failure can be retried, repeated threshold does not spam', async () => {
+  const state = {}
+  const rows = limits({
+    rateLimits: { secondary: { usedPercent: 97, windowDurationMins: 10080, resetsAt: 500 } },
+  })
+  await assert.rejects(
+    alerts(rows, state, async () => {
+      throw Error('offline')
+    }),
+  )
+  const sent = []
+  for (let i = 0; i < 2; i++) await alerts(rows, state, (s) => sent.push(s))
+  assert.equal(sent.length, 1)
+  assert.match(sent[0], /7d/)
+})
+
+import { services } from './services.js'
+import { runAgent } from './agent.js'
+import { compact } from './codex.js'
+import { mkdirSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+test('real Codex subprocess uses empty isolated home, never the PC login', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'bridge-codex-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }))
+  const svc = services({ workspace: root, root })
+  mkdirSync(svc.home())
+  assert.equal(await svc.refresh(), false)
+  assert.match(await svc.check(), /Sign in/)
+  await assert.rejects(runAgent({}), /Missing bot home/)
+  assert.throws(() => compact({ id: 'missing' }), /Missing bot home/)
+})
+
+test('only the owner in DM can select a host browser or device code login', async () => {
+  const methods = []
+  const { msg } = fixture({
+    svc: { switchAccount: (login, reply, method) => methods.push(method) },
+  })
+  await msg('/login browser')
+  await msg('/login browser', { ...dm, from: { id: 2 } })
+  await msg('/login unknown', dm)
+  await msg('/login browser', dm)
+  await msg('/login device', dm)
+  await msg('/login', dm)
+  assert.deepEqual(methods, ['browser', 'device', process.platform === 'win32' ? 'browser' : 'device'])
+})
+
+test('browser login requires isolated storage and propagates failed sign-ins', async () => {
+  const { browserLogin } = await import('./codex.js')
+  const { EventEmitter } = await import('node:events')
+  const start = (code) => (args, cwd, home) => {
+    assert.deepEqual(args, ['login'])
+    assert.equal(home, 'bot-home')
+    const child = new EventEmitter()
+    child.stdout = { resume() {} }
+    child.stdin = { end() { queueMicrotask(() => child.emit('close', code)) } }
+    return child
+  }
+  await assert.rejects(browserLogin('.', undefined, start(0)), /Missing bot home/)
+  await assert.rejects(browserLogin('.', 'bot-home', start(1)), /failed/)
+  await browserLogin('.', 'bot-home', start(0))
+})
