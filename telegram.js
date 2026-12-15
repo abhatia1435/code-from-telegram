@@ -1,66 +1,102 @@
+import { btn, render, strong } from './ui.js'
+
 export function telegram(api) {
-  async function send(m, value, keys, editId) {
-    const params = { chat_id: m.chat.id, link_preview_options: { is_disabled: true } }
-    const chars = Array.from(value)
+  async function send(m, value, keys, editId = m.editId) {
+    const pages = render(value)
     let first
-    while (chars.length) {
-      const text = chars.splice(0, 1950).join('')
-      if (!text.trim()) continue
-      const data = { ...params, text, reply_markup: keys ? { inline_keyboard: keys } : undefined }
+    for (const [index, page] of pages.entries()) {
+      const data = {
+        chat_id: m.chat.id,
+        link_preview_options: { is_disabled: true },
+        ...page,
+        reply_markup: keys && index === pages.length - 1 ? { inline_keyboard: keys } : undefined,
+      }
       const post = () =>
         api('sendMessage', {
           ...data,
           message_thread_id: m.is_topic_message ? m.message_thread_id : undefined,
-          reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true },
+          reply_parameters:
+            m.message_id && !m.editId
+              ? { message_id: m.message_id, allow_sending_without_reply: true }
+              : undefined,
         })
       const result = editId
-        ? await api('editMessageText', { ...data, message_id: editId }).catch(post)
+        ? await api('editMessageText', { ...data, message_id: editId }).catch((e) => {
+            if (e.unchanged) return { message_id: editId }
+            return post()
+          })
         : await post()
       first ??= result.message_id
       editId = undefined
-      keys = undefined
-      if (chars.length) await new Promise((resolve) => setTimeout(resolve, 1200))
+      if (index < pages.length - 1) await new Promise((r) => setTimeout(r, 1200))
     }
     return first
   }
-  function progress(m, n, compact) {
+  function progress(m, n, compact, name, stop = '/stop') {
     const start = Date.now()
-    let label = compact ? 'Compacting context' : 'Working'
-    let pending = send(m, 'Session ' + n + ' · ' + label).catch(() => undefined)
+    const trail = []
+    let label = compact ? 'Compacting conversation' : 'Working'
     const update = (kind) => {
-      label =
-        {
-          command_execution: 'Running a command',
-          file_change: 'Editing files',
-          mcp_tool_call: 'Using a tool',
-          web_search: 'Searching',
-          reasoning: 'Thinking',
-          agent_message: 'Preparing reply',
-        }[kind] || 'Working'
+      const next = {
+        command_execution: 'Running a command',
+        file_change: 'Editing files',
+        mcp_tool_call: 'Using a tool',
+        web_search: 'Searching the web',
+        reasoning: 'Thinking',
+        agent_message: 'Writing a reply',
+        command_done: 'Command completed',
+        command_failed: 'Command failed',
+        files_done: 'Updated files',
+      }[kind]
+      if (next && next !== label) {
+        label = next
+        trail.push(next)
+      }
     }
+    const activity = () =>
+      trail.length
+        ? '\n\n' +
+          trail
+            .slice(-6)
+            .map((x) => '>>> ' + x)
+            .join('\n')
+        : ''
+    const show = (id) =>
+      send(
+        m,
+        strong(label) +
+          '   ' +
+          Math.floor((Date.now() - start) / 1000) +
+          's\n' +
+          (name || 'Current conversation') +
+          activity(),
+        [[btn('Stop', stop, 'danger')]],
+        id,
+      )
+    let pending = show().catch(() => undefined)
+    let editing = false
     const timer = setInterval(() => {
-      pending = pending.then(async (id) => {
-        if (id)
-          await api('editMessageText', {
-            chat_id: m.chat.id,
-            message_id: id,
-            text:
-              'Session ' +
-              n +
-              ' · ' +
-              label +
-              ' · ' +
-              Math.floor((Date.now() - start) / 1000) +
-              's\n/stop to interrupt',
-          }).catch(() => {})
-        return id
-      })
-    }, 6000)
-    const finish = async (answer) => {
+      if (editing) return
+      editing = true
+      pending = pending
+        .then((id) => show(id).catch(() => id))
+        .finally(() => {
+          editing = false
+        })
+    }, 4000)
+    const finish = async (answer, keys) => {
       clearInterval(timer)
-      return send(m, answer, undefined, await pending)
+      const summary = trail.length >= 3 ? activity() + '\n\n' : ''
+      return send(m, summary.trimStart() + answer, keys, await pending)
     }
-    return { update, finish, stop: () => finish('Stopped. Check for partial changes.') }
+    return {
+      update,
+      finish,
+      stop: () => {
+        trail.length = 0
+        return finish('**Stopped**\nCheck your files for partial changes.')
+      },
+    }
   }
   return { send, progress }
 }
@@ -70,9 +106,21 @@ export function callbackMessage(q, owner, bot) {
     q.from?.id !== owner ||
     q.from.is_bot ||
     q.message?.from?.id !== bot ||
-    !/^\/(use|sessions|archived|restore|confirm|model|effort)( [\w.-]+)?$/.test(q.data)
+    !/^\/(?:use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
+      q.data,
+    )
   )
     return
   const { chat, message_id, message_thread_id, is_topic_message } = q.message
-  return { chat, message_id, message_thread_id, is_topic_message, from: q.from, text: q.data }
+  const action = /^\/(pick|stop|compact|login|dismiss)\b/.test(q.data)
+  return {
+    chat,
+    message_id,
+    message_thread_id,
+    is_topic_message,
+    from: q.from,
+    text: q.data,
+    editId: action ? undefined : message_id,
+    callback: true,
+  }
 }

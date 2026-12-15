@@ -4,6 +4,13 @@ Code from Telegram is a self-hosted Telegram bot for OpenAI Codex CLI. Codex run
 
 The bot saves each coding session between restarts. You can use it in a private chat or one Telegram group. Only the Telegram user ID you configure can give it instructions.
 
+<p>
+  <img src="menu.png" width="322" alt="Telegram control panel with session, model, workspace and access settings">
+  <img src="choices.png" width="307" alt="Codex task summary, a copyable test command and two follow-up buttons">
+</p>
+
+These Telegram screenshots use a sample project. Send `/menu` to switch chats, change models or check usage. During a task, tap the activity summary to expand it. If Codex offers choices, tap one or type your own reply.
+
 ## Example: switch between coding sessions
 
 Send these messages one at a time in a private chat with your bot.
@@ -92,7 +99,8 @@ Attach an image, text file, PDF, DOCX or XLSX file up to 12 MiB. The host needs 
 1. `index.js` polls Telegram over HTTPS. The host needs no public web server.
 2. `bridge.js` checks the sender, finds the active session and queues the request in SQLite. One job runs at a time. The queue holds up to 20 jobs.
 3. `agent.js` starts Codex or resumes a saved thread. `telegram.js` edits a progress message as the job runs and replaces it with the answer.
-4. `codex.js` and `services.js` handle sign-in, models, compaction and usage. The bot checks limits after requests and every five minutes. It sends private alerts at 10% and 5% remaining.
+4. `ui.js` formats code blocks, paths and activity summaries using Telegram message entities. Choice buttons expire after 30 minutes or when you continue the conversation.
+5. `codex.js` and `services.js` handle sign-in, models, compaction and usage. The bot checks limits after requests and every five minutes. It sends private alerts at 10% and 5% remaining.
 
 After a restart, check for partial changes before sending `/queue resume` in a private chat. The bot skips the interrupted job and continues with waiting jobs.
 

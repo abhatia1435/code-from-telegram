@@ -52,6 +52,9 @@ export async function runAgent({
         started = true
       }
       if (event.type === 'item.started') progress?.(event.item.type)
+      if (event.type === 'item.completed' && event.item.type === 'command_execution')
+        progress?.(event.item.exit_code === 0 ? 'command_done' : 'command_failed')
+      if (event.type === 'item.completed' && event.item.type === 'file_change') progress?.('files_done')
       if (event.type === 'item.completed' && event.item.type === 'agent_message')
         answer = event.item.text
       if (event.type === 'turn.completed') completed = true

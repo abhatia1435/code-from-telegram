@@ -1,17 +1,26 @@
 import { randomBytes } from 'node:crypto'
 
+import { btn as button, back, panel, strong, code } from './ui.js'
 export const help = [
-  '/new [name] · /sessions · /use 2 · /rename name',
-  '/archive [number] · /archived · /restore 2 · /delete [number]',
-  '/search words · /compact · /model · /effort',
-  '/ask question · /status · /queue · /stop · /usage · /health',
-  '/connect in group · /disconnect in DM',
-  'DM only · /desktop · /download filename · /login · /logout',
-  '/login browser opens the host browser. /login device requests a code.',
-  'Mention me or reply to me in groups. Send photos, text files or documents directly.',
+  '**Quick guide**',
+  '',
+  '**Conversations**',
+  '/new name   /sessions   /use 2',
+  '/rename name   /search words',
+  '/archive   /archived   /restore 2   /delete',
+  '',
+  '**Work**',
+  '/model   /effort   /compact',
+  '/queue   /stop   /usage   /health',
+  '',
+  '**Private chat**',
+  '/desktop   /download filename',
+  '/login browser   /login device   /logout',
+  '',
+  '**Groups**',
+  'Send /connect in a group. Mention me or reply with /ask. Use /disconnect in private.',
 ].join('\n')
 
-export const button = (text, cmd) => ({ text, callback_data: cmd })
 export const title = (name) => name.replace(/\s+/g, ' ').trim().slice(0, 64)
 export const commands = new Set([
   'new',
@@ -29,7 +38,7 @@ export const commands = new Set([
   'desktop',
 ])
 
-export async function manage({ cmd, arg, state, room, store, reply, svc, direct, blocked }) {
+export async function manage({ cmd, arg, state, room, store, reply, svc, direct, mode, blocked }) {
   const { list, active } = state
   const save = () => store.write(room, state)
   const current = list[active - 1]
@@ -47,26 +56,51 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
             ? s.name.toLowerCase().includes(query) || hits.has(s.n)
             : Boolean(s.archived) === (cmd === 'archived')),
       )
-    if (!entries.length) return reply('No matching sessions.')
+    if (!entries.length)
+      return reply('**Conversations**\n\nNo matching conversations yet.', [
+        [button('New chat', '/new', 'primary'), button('Sessions', '/sessions')],
+        back,
+      ])
     const page = query ? 1 : Number(arg || 1)
     if (!Number.isInteger(page) || page < 1 || page > Math.ceil(entries.length / 8))
       return reply('Invalid page.')
     const rows = entries.slice((page - 1) * 8, page * 8)
-    const labels = rows.map(
-      (s) => (s.n === active ? '* ' : '') + s.n + ' · ' + s.name + (s.archived ? ' (archived)' : ''),
-    )
-    const keys = rows.map((s, i) => [
+    const keys = rows.map((s) => [
       button(
-        (s.archived ? 'Restore ' : '') + labels[i].slice(0, 50),
+        (s.archived ? 'Restore  ' : s.n === active ? '✓  ' : '') +
+          s.n +
+          '   ' +
+          (s.name === 'Desktop copy' ? 'Desktop conversation' : s.name.slice(0, 44)),
         (s.archived ? '/restore ' : '/use ') + s.n,
+        s.n === active ? 'success' : undefined,
       ),
     ])
     const nav = []
     if (page > 1) nav.push(button('Previous', '/' + cmd + ' ' + (page - 1)))
     if (!query && page * 8 < entries.length) nav.push(button('Next', '/' + cmd + ' ' + (page + 1)))
     if (nav.length) keys.push(nav)
+    keys.push(
+      [
+        button('New chat', '/new'),
+        button(
+          cmd === 'archived' ? 'Sessions' : 'Archived',
+          cmd === 'archived' ? '/sessions' : '/archived',
+        ),
+      ],
+      back,
+    )
+    const heading = query ? 'Search results' : cmd === 'archived' ? 'Archived chats' : 'Conversations'
     return reply(
-      labels.join('\n') + (query && entries.length > 8 ? '\nShowing newest 8 of ' + entries.length : ''),
+      strong(heading) +
+        '\n\n' +
+        (current
+          ? 'Active   ' +
+            strong(current.name === 'Desktop copy' ? 'Desktop conversation' : current.name) +
+            '\n'
+          : '') +
+        (query
+          ? 'Showing ' + rows.length + ' of ' + entries.length
+          : 'Page ' + page + ' of ' + Math.ceil(entries.length / 8)),
       keys,
     )
   }
@@ -75,13 +109,13 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
     if (cmd === 'desktop' && !direct) return reply('Desktop copies require a DM.')
     const session =
       cmd === 'desktop'
-        ? { snapshot: await svc.snapshot(), name: 'Desktop copy' }
-        : { name: title(arg) || 'Session ' + (list.length + 1) }
+        ? { snapshot: await svc.snapshot(), name: 'Desktop conversation' }
+        : { name: title(arg) || 'New conversation' }
     session.model = state.model
     session.effort = state.effort
     state.active = list.push(session)
     save()
-    return reply('Started session ' + state.active + ' · ' + session.name)
+    return reply(...panel({ state, svc, mode, direct, heading: 'New chat' }))
   }
   if (cmd === 'model' || cmd === 'effort') {
     const models = await svc.models()
@@ -91,13 +125,23 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
       cmd === 'model' ? models.map((m) => m.name) : models.find((m) => m.name === model)?.efforts || []
     if (!options.includes(arg))
       return reply(
-        'Current ' + cmd + ' · ' + (cmd === 'model' ? model || 'default' : target.effort || 'default'),
-        options.map((x) => [button(x, '/' + cmd + ' ' + x)]),
+        strong(cmd === 'model' ? 'Choose a model' : 'Reasoning effort') +
+          '\n\nCurrent   ' +
+          code(cmd === 'model' ? model || 'default' : target.effort || 'auto'),
+        [
+          ...options.map((x) => [
+            button(
+              (x === (cmd === 'model' ? model : target.effort) ? '✓  ' : '') + x,
+              '/' + cmd + ' ' + x,
+            ),
+          ]),
+          back,
+        ],
       )
     target[cmd] = arg
     if (cmd === 'model') delete target.effort
     save()
-    return reply(cmd + ' set to ' + arg)
+    return reply(...panel({ state, svc, mode, direct }))
   }
   const n = cmd === 'rename' ? active : cmd === 'confirm' ? state.pending?.n : Number(arg || active)
   const item = list[n - 1]
@@ -107,8 +151,10 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
     state.pending = { n, token, expires: Date.now() + 120000 }
     save()
     return reply(
-      'Remove ' + n + ' · ' + item.name + ' and its local search history? Codex records remain.',
-      [[button('Confirm removal', '/confirm ' + token), button('Keep', '/sessions')]],
+      '**Delete this conversation?**\n\n' +
+        strong(item.name) +
+        ' and its search history will be removed. Codex keeps its own records.',
+      [[button('Delete chat', '/confirm ' + token, 'danger'), button('Keep', '/keep')]],
     )
   }
   if (cmd === 'confirm') {
@@ -131,12 +177,16 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
   }
   save()
   return reply(
-    { confirm: 'Removed', rename: 'Renamed', archive: 'Archived', restore: 'Restored', use: 'Using' }[
-      cmd
-    ] +
-      ' session ' +
-      n +
-      ' · ' +
-      item.name,
+    ...panel({
+      state,
+      svc,
+      mode,
+      direct,
+      heading: ['archive', 'confirm'].includes(cmd)
+        ? undefined
+        : cmd === 'rename'
+          ? 'Chat renamed'
+          : 'Chat selected',
+    }),
   )
 }

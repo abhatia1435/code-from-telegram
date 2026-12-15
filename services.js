@@ -97,8 +97,11 @@ export function services({ store, root, workspace, mode, model, notify }) {
   }
   return {
     home,
+    workspace,
     check,
-    get model() { return model },
+    get model() {
+      return model
+    },
     refresh,
     profile: () => profile,
     busy: () => changing,
@@ -136,7 +139,9 @@ export function services({ store, root, workspace, mode, model, notify }) {
       changing = true
       try {
         if (login && method === 'browser') {
-          await reply('Finish sign-in in the browser on the bot PC. Select your intended workspace there.')
+          await reply(
+            'Finish sign-in in the browser on the bot PC. Select your intended workspace there.',
+          )
           await browserLogin(workspace, home())
         } else if (login) {
           await rpc(

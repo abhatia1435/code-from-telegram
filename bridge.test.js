@@ -58,7 +58,7 @@ test('resume after restart, isolate topics and DMs', async (t) => {
   store = sessions(file)
   const { msg, sends, turns } = fixture({ store })
   await msg('/sessions')
-  assert.match(sends[0], /\* 2 · second/)
+  assert.match(sends[0], /Active +\*\*second/)
   await msg('/use 1')
   await msg('@BridgeBot hey')
   await msg('/ask other', { is_topic_message: true, message_thread_id: 6 })
@@ -149,7 +149,7 @@ test('rename, search message history, archive, restore and confirmed deletion ke
   await msg('/archive')
   await msg('/new Beta')
   await msg('/search NEEDLE')
-  assert.match(sends.at(-1), /Alpha \(archived\)/)
+  assert.match(keys.at(-1)[0][0].text, /Restore +1 +Alpha/)
   await msg(keys.at(-1)[0][0].callback_data)
   await msg('/delete')
   const confirm = keys.at(-1)[0][0].callback_data
@@ -158,9 +158,9 @@ test('rename, search message history, archive, restore and confirmed deletion ke
   assert.match(sends.at(-1), /Alpha/)
   await msg(confirm)
   await msg('/sessions')
-  assert.equal(sends.at(-1), '2 · Beta')
+  assert.equal(keys.at(-1)[0][0].callback_data, '/use 2')
   await msg('/new Gamma')
-  assert.match(sends.at(-1), /3 · Gamma/)
+  assert.match(sends.at(-1), /Gamma/)
 })
 test('model and effort validated per session, compaction uses correct thread', async () => {
   const svc = {
@@ -369,7 +369,7 @@ import { rm } from 'node:fs/promises'
 test('real Codex subprocess uses empty isolated home, never the PC login', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'bridge-codex-'))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }))
-  const svc = services({ workspace: root, root })
+  const svc = services({ workspace: process.cwd(), root })
   mkdirSync(svc.home())
   assert.equal(await svc.refresh(), false)
   assert.match(await svc.check(), /Sign in/)
@@ -399,7 +399,11 @@ test('browser login requires isolated storage and propagates failed sign-ins', a
     assert.equal(home, 'bot-home')
     const child = new EventEmitter()
     child.stdout = { resume() {} }
-    child.stdin = { end() { queueMicrotask(() => child.emit('close', code)) } }
+    child.stdin = {
+      end() {
+        queueMicrotask(() => child.emit('close', code))
+      },
+    }
     return child
   }
   await assert.rejects(browserLogin('.', undefined, start(0)), /Missing bot home/)

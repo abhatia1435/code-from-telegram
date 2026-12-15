@@ -1,3 +1,6 @@
+import { randomBytes } from 'node:crypto'
+import { btn, back, panel, splitChoices, strong } from './ui.js'
+const nonce = () => randomBytes(8).toString('hex')
 import { DatabaseSync } from 'node:sqlite'
 import { manage, commands, help, title } from './commands.js'
 
@@ -63,7 +66,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     const { room, n, message } = job
     const controller = new AbortController()
-    current = { ...job, controller }
+    current = { ...job, controller, token: nonce() }
     const state = store.read(room)
     const session = state.list[n - 1]
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1800000)])
@@ -75,8 +78,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       }
       job.started = true
       persist()
-      display = progress?.(message, n, job.compact)
-      let answer
+      display = progress?.(message, n, job.compact, session.name, '/stop ' + current.token)
+      let answer, buttons
       try {
         answer = await run({
           ...job,
@@ -93,6 +96,14 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           },
         })
         if (!controller.signal.aborted) {
+          const parsed = splitChoices(answer)
+          answer = parsed.text
+          delete session.choice
+          if (parsed.options) {
+            const token = nonce()
+            session.choice = { token, options: parsed.options, expires: Date.now() + 1800000 }
+            buttons = parsed.options.map((label, i) => [btn(label, '/pick ' + token + '.' + i)])
+          }
           delete session.snapshot
           store.write(room, state)
           store.log(room, n, job.request + '\n' + answer)
@@ -104,8 +115,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
             : 'Task failed or timed out. Check /usage and /health before retrying. Changes may be partial.'
       }
       if (controller.signal.aborted) await display?.stop()
-      else if (display) await display.finish(answer)
-      else await send(message, answer)
+      else if (display) await display.finish(answer, buttons)
+      else await send(message, answer, buttons)
     } catch {
       console.error('Task or delivery failed.')
     } finally {
@@ -131,8 +142,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     const reply = (value, keys) => send(m, value, keys)
     const command = text.match(/^\/(\w+)(?:@(\w+))?(?:\s+([\s\S]*))?$/)
     if (command?.[2] && command[2].toLowerCase() !== me.username.toLowerCase()) return
-    const cmd = command?.[1]?.toLowerCase()
-    const arg = command?.[3]?.trim() || ''
+    let cmd = command?.[1]?.toLowerCase()
+    let arg = command?.[3]?.trim() || ''
     const stripped = text.replace(mention, '$1').trim()
     if (direct && cmd === 'disconnect' && !group) {
       if (current && !current.direct) current.controller.abort()
@@ -152,9 +163,16 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       (m.chat.id !== linked || (!command && stripped === text && m.reply_to_message?.from?.id !== me.id))
     )
       return
-    if (cmd === 'start' || cmd === 'help') return reply(help)
+    if (cmd === 'help') return reply(help, [back])
     if (cmd === 'health')
-      return reply((await svc.health()) + '\nJobs ' + jobs.length + (paused ? ' · paused' : ''))
+      return reply(
+        '**Host health**\n\n' +
+          (await svc.health()) +
+          '\nJobs   ' +
+          jobs.length +
+          (paused ? ' (paused)' : ''),
+        [[btn('Refresh', '/health')], back],
+      )
     if (cmd === 'login' || cmd === 'logout') {
       if (!direct) return reply('Use this in a private message.')
       if (current || locks.size || (jobs.length && !paused))
@@ -165,7 +183,13 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       return svc.switchAccount(cmd === 'login', reply, method)
     }
     if (svc?.busy()) return reply('Sign-in change in progress.')
-    if (!profile()) return reply('Sign in separately. Send /login in a private message to this bot.')
+    if (!profile())
+      return reply(
+        '**Connect Codex**\n\nSign in from a private chat. Choose Browser if you are at the host computer.',
+        direct
+          ? [[btn('Browser', '/login browser', 'primary'), btn('Device code', '/login device')]]
+          : undefined,
+      )
     const room = profile() + '/' + m.chat.id + '/' + (m.is_topic_message ? m.message_thread_id : 0)
     const state = store.read(room)
     const session = state.list[state.active - 1]
@@ -178,27 +202,89 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         return reply('Use /download filename for a file in the outbox, up to 12 MiB.')
       }
     }
-    if (cmd === 'usage') return reply(await svc.check())
-    if (cmd === 'status')
+    if (cmd === 'usage')
       return reply(
-        (session ? 'Session ' + state.active + ' · ' + session.name : 'No session') +
-          '\n' +
-          (session?.model || state.model || svc?.model || 'default') +
-          ' · ' +
-          (session?.effort || 'default') +
-          ' · ' +
-          mode +
-          (paused ? ' · paused' : pending.length ? ' · busy' : ' · ready'),
+        '**Codex usage**\n\n' +
+          (await svc.check())
+            .replaceAll(' · ', '  ')
+            .replaceAll('resets ', '\nResets ')
+            .replaceAll(/\n(?=\d+[hdm] )/g, '\n\n'),
+        [[btn('Refresh', '/usage')], back],
       )
+    const inputKey = 'input/' + room
+    const input = store.read(inputKey)
+    if (input.action && (cmd || text)) {
+      store.write(inputKey, {})
+      if (!cmd && Date.now() < input.expires && state.active === input.active) {
+        cmd = input.action
+        arg = stripped
+      }
+    }
+    if (['start', 'menu', 'status'].includes(cmd))
+      return reply(...panel({ state, svc, mode, direct, paused, busy: pending.length }))
+    if (cmd === 'keep') {
+      if (!pending.length) {
+        delete state.pending
+        store.write(room, state)
+      }
+      return reply(...panel({ state, svc, mode, direct }))
+    }
+    if (cmd === 'settings')
+      return reply(
+        '**Session settings**\n\n' + (session ? strong(session.name) : 'Start a chat to manage it.'),
+        [
+          ...(session
+            ? [
+                [btn('Rename', '/rename'), btn('Archive', '/archive')],
+                [btn('Compact', '/compact'), btn('Delete', '/delete', 'danger')],
+              ]
+            : []),
+          [btn('Search', '/search'), btn('Archived', '/archived')],
+          ...(direct ? [[btn('Import desktop snapshot', '/desktop')]] : []),
+          back,
+        ],
+      )
+    if ((cmd === 'rename' || cmd === 'search') && !arg) {
+      if (pending.length || locks.has(room))
+        return reply('Busy. Wait for the current task to finish.', [back])
+      if (cmd === 'rename' && !session)
+        return reply('Choose a conversation first.', [[btn('Sessions', '/sessions')]])
+      store.write(inputKey, { action: cmd, active: state.active, expires: Date.now() + 120000 })
+      return reply(
+        cmd === 'rename'
+          ? '**Rename chat**\n\nSend the new name within two minutes.'
+          : '**Find a chat**\n\nSend a title or a few words from the conversation within two minutes.',
+        [[btn('Cancel', '/menu')]],
+      )
+    }
+    if (cmd === 'pick') {
+      const [token, index] = arg.split('.')
+      const choice = session?.choice
+      if (
+        !choice ||
+        !m.callback ||
+        choice.token !== token ||
+        !/^\d$/.test(index) ||
+        !choice.options[index] ||
+        Date.now() > choice.expires ||
+        pending.length ||
+        locks.has(room) ||
+        paused ||
+        jobs.length >= 20
+      )
+        return reply('This choice is no longer available. Check the current conversation.', [back])
+      cmd = 'ask'
+      arg = 'I chose option ' + (Number(index) + 1) + ': ' + choice.options[index]
+    }
     if (cmd === 'stop' || cmd === 'cancel') {
-      if (current?.room !== room) return reply('Nothing running here.')
+      if (current?.room !== room || (arg && arg !== current.token)) return reply('Nothing running here.')
       current.controller.abort()
       return reply('Stop requested. Check for partial changes. Pending requests will continue.')
     }
     if (cmd === 'queue') {
       if (arg === 'clear') {
         clear((j) => j.room === room || (direct && paused && j.profile === profile()))
-        return reply('Waiting requests cleared.')
+        return reply('Waiting requests cleared.', [back])
       }
       if (arg === 'resume' && paused && direct) {
         if (!jobs.every(belongs))
@@ -210,13 +296,24 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         return reply('Resumed. Interrupted work was skipped to avoid duplicate changes.')
       }
       return reply(
-        (paused
-          ? 'Paused after restart. DM /queue resume to skip interrupted work and run waiting jobs.\n'
-          : '') +
+        '**Task queue**\n\n' +
+          (paused
+            ? 'Paused after restart. DM /queue resume to skip interrupted work and run waiting jobs.\n'
+            : '') +
           (pending
-            .map((j) => '#' + j.n + ' · ' + (j.started ? 'running' : title(j.request) || 'attachment'))
-            .join('\n') || 'No jobs here.') +
-          '\n/queue clear removes waiting requests.',
+            .map(
+              (j) =>
+                (j.started ? 'Running   ' : 'Waiting   ') +
+                strong(state.list[j.n - 1]?.name || 'Conversation') +
+                '\n' +
+                (title(j.request) || 'Attachment'),
+            )
+            .join('\n\n') || 'The queue is empty.'),
+        [
+          ...(pending.some((j) => !j.started) ? [[btn('Clear waiting', '/queue clear')]] : []),
+          ...(paused && direct ? [[btn('Resume queue', '/queue resume')]] : []),
+          back,
+        ],
       )
     }
     if (locks.has(room)) return reply('Busy updating session settings.')
@@ -232,6 +329,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           reply,
           svc,
           direct,
+          mode,
           blocked: pending.length > 0,
         })
       } finally {
@@ -239,7 +337,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       }
     }
     const compact = cmd === 'compact'
-    if (cmd && cmd !== 'ask' && !compact) return reply(help)
+    if (cmd && cmd !== 'ask' && !compact) return reply(help, [back])
     if (compact && !session?.id) return reply('Send a request in a session first.')
     const request = compact ? '/compact' : cmd ? arg : stripped
     const quoted = m.quote?.text ? undefined : m.reply_to_message
@@ -255,6 +353,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         model: state.model,
         effort: state.effort,
       })
+      store.write(room, state)
+    }
+    if (session && !pending.length) {
+      delete session.choice
+      if (session.name === 'New conversation' && request) session.name = title(request)
       store.write(room, state)
     }
     const message = {
@@ -276,7 +379,10 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       context: { reply: content(quoted), selection: m.quote?.text },
     })
     persist()
-    if (current) return reply('Queued · position ' + (jobs.length - 1) + ' · /queue')
+    if (current)
+      return reply('**Added to the queue**\nPosition ' + (jobs.length - 1), [
+        [btn('View queue', '/queue')],
+      ])
     return pump()
   }
   return handle

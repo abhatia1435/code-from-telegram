@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bridge, sessions, InputError } from './bridge.js'
 import { exportFile, maxBytes } from './attachments.js'
+import { commandList } from './ui.js'
 import { telegram, callbackMessage } from './telegram.js'
 import { services } from './services.js'
 import { compact } from './codex.js'
@@ -52,7 +53,10 @@ async function api(method, params = {}, signal = AbortSignal.timeout(45000)) {
     signal,
   })
   const data = await response.json()
-  if (!data.ok) throw Error(method + ' failed (' + response.status + ')')
+  if (!data.ok)
+    throw Object.assign(Error(method + ' failed (' + response.status + ')'), {
+      unchanged: data.description?.includes('message is not modified'),
+    })
   return data.result
 }
 
@@ -116,7 +120,13 @@ async function run({ message, files, context, request, direct, ...turn }) {
       }
     }
     const prompt = [
-      'You are the owner’s Telegram assistant. Respond in plain text.',
+      'You are a coding assistant on Telegram. Be concise. Use **bold** for headings, backticks around file paths and commands, fenced code blocks with a language for snippets. Avoid tables.',
+      'When you need the owner to choose, ask one clear question. End with a separate line like <choices>["Run the tests","Review the diff"]</choices> containing 2 to 5 short, distinct options, each under 54 characters. Wait for their reply before acting. Only offer options when a decision is needed.',
+      'Current working directory: ' +
+        workspace +
+        '. Host access policy: ' +
+        mode +
+        '. Check actual errors before reporting missing permissions.',
       direct
         ? 'Private chat.'
         : 'Your answer is visible to the group. Keep secrets and private data out of replies.',
@@ -153,6 +163,9 @@ async function main() {
     notify: (text) => api('sendMessage', { chat_id: owner, text }),
   })
   await svc.refresh()
+  await api('setMyCommands', { commands: commandList, scope: { type: 'chat', chat_id: owner } }).catch(
+    () => console.error('Command registration failed.'),
+  )
   const monitor = () => svc.check().catch(() => console.error('Usage check failed.'))
   setInterval(monitor, 300000)
   void monitor()
