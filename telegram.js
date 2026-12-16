@@ -38,6 +38,7 @@ export function telegram(api) {
     let label = compact ? 'Compacting conversation' : 'Working'
     const update = (kind) => {
       const next = {
+        review: 'Independent review',
         command_execution: 'Running a command',
         file_change: 'Editing files',
         mcp_tool_call: 'Using a tool',
@@ -106,7 +107,7 @@ export function callbackMessage(q, owner, bot) {
     q.from?.id !== owner ||
     q.from.is_bot ||
     q.message?.from?.id !== bot ||
-    !/^\/(?:use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
+    !/^\/(?:accounts|account|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
       q.data,
     )
   )

@@ -54,7 +54,7 @@ export async function alerts(rows, state, notify) {
   }
 }
 
-export function services({ store, root, workspace, mode, model, notify }) {
+export function services({ store, root, workspace, mode, model, notify, slot = 'main' }) {
   const configuredModel = model
   let profile
   let changing = false,
@@ -76,7 +76,7 @@ export function services({ store, root, workspace, mode, model, notify }) {
   async function check() {
     if (!profile || changing) return 'Sign in with /login in DM.'
     if (checking) return checking
-    const key = 'limits/' + profile
+    const key = 'limits/' + (slot === 'main' ? '' : slot + '/') + profile
     checking = (async () => {
       const rows = limits(await call('account/rateLimits/read'))
       const state = store.read(key)

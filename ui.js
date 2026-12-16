@@ -10,6 +10,11 @@ export const access = (mode) =>
   })[mode] || 'Default'
 export const commandList = Object.entries({
   menu: 'Open the control panel',
+  addaccount: 'Connect another Codex login',
+  account: 'Select a login for this chat',
+  accounts: 'View logins and usage',
+  provider: 'Choose Codex or OpenCode',
+  workflow: 'Choose solo or reviewed mode',
   sessions: 'Switch or manage conversations',
   new: 'Start a conversation',
   status: 'Current session and permissions',
@@ -34,19 +39,31 @@ export const commandList = Object.entries({
 export function panel({ state, svc, mode, direct, paused, busy, heading }) {
   const s = state.list[state.active - 1]
   const name = s?.name === 'Desktop copy' ? 'Desktop conversation' : s?.name
-  const model = s?.model || state.model || svc?.model || 'Default'
+  const open = s?.provider === 'opencode'
+  const model = open
+    ? svc.openModel
+    : s?.model || state.model || svc?.select?.(s?.account)?.model || svc?.model || 'Default'
   const effort = s?.effort || state.effort || 'auto'
   const status = paused ? 'Paused' : busy ? 'Working' : 'Ready'
   const lines = [
     strong(heading || 'Control panel'),
     '',
     name ? 'Session   ' + strong(name) : 'Send a message to start a conversation.',
-    'Model      ' + code(model) + '  /  ' + effort,
-    'Access    ' + access(mode),
+    'Agent     ' +
+      (open ? 'OpenCode' : direct ? 'Codex (' + (s?.account || 'main') + ')' : 'Codex') +
+      '  /  ' +
+      (s?.workflow || 'solo'),
+    'Model      ' + code(model) + (open ? '' : '  /  ' + effort),
+    'Access    ' + (open ? 'Inspection only' : access(mode)),
   ]
   if (direct && svc?.workspace) lines.push('', '**Workspace**', code(svc.workspace))
   const keys = [
     [btn('＋  New chat', '/new', 'primary'), btn('Sessions', '/sessions')],
+    [
+      btn('Provider', '/provider'),
+      btn('Workflow', '/workflow'),
+      ...(direct ? [btn('Accounts', '/accounts')] : []),
+    ],
     [btn('Model', '/model'), btn('Reasoning', '/effort')],
     [btn('Usage', '/usage'), btn('Queue', '/queue'), btn('Health', '/health')],
     [btn('Session settings', '/settings'), btn('Help', '/help')],
@@ -57,7 +74,7 @@ export function panel({ state, svc, mode, direct, paused, busy, heading }) {
         strong(heading),
         strong(name || 'New conversation'),
         '',
-        code(model) + '  /  ' + access(mode),
+        code(model) + '  /  ' + (open ? 'Inspection only' : access(mode)),
         direct && svc?.workspace ? code(svc.workspace) : '',
         '',
         'Send a message to continue.',

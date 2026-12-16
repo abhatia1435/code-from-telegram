@@ -12,6 +12,8 @@ export async function runAgent({
   images = [],
   signal,
   save,
+  changed,
+  review,
 }) {
   if (!home) throw Error('Missing bot home')
   const args = [
@@ -24,6 +26,7 @@ export async function runAgent({
     'approval_policy="never"',
   ]
   if (model) args.push('-m', model)
+  if (review) args.push('--ephemeral')
   if (effort) args.push('-c', 'model_reasoning_effort=' + JSON.stringify(effort))
   if (id) args.push('resume', id)
   for (const path of images) args.push('--image', path)
@@ -54,7 +57,10 @@ export async function runAgent({
       if (event.type === 'item.started') progress?.(event.item.type)
       if (event.type === 'item.completed' && event.item.type === 'command_execution')
         progress?.(event.item.exit_code === 0 ? 'command_done' : 'command_failed')
-      if (event.type === 'item.completed' && event.item.type === 'file_change') progress?.('files_done')
+      if (event.type === 'item.completed' && event.item.type === 'file_change') {
+        for (const c of event.item.changes || []) if (c.path) changed?.(c.path)
+        progress?.('files_done')
+      }
       if (event.type === 'item.completed' && event.item.type === 'agent_message')
         answer = event.item.text
       if (event.type === 'turn.completed') completed = true

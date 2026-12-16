@@ -8,9 +8,9 @@ import { bridge, sessions, InputError } from './bridge.js'
 import { exportFile, maxBytes } from './attachments.js'
 import { commandList } from './ui.js'
 import { telegram, callbackMessage } from './telegram.js'
-import { services } from './services.js'
+import { accounts } from './accounts.js'
 import { compact } from './codex.js'
-import { runAgent } from './agent.js'
+import { workflow } from './providers.js'
 
 const home = join(homedir(), '.code-from-telegram')
 try {
@@ -76,8 +76,10 @@ async function download(name) {
 
 const { send, progress } = telegram(api)
 
-async function run({ message, files, context, request, direct, ...turn }) {
+export async function run({ message, files, context, request, direct, ...turn }) {
   if (!turn.home) throw Error('Missing isolated home')
+  if (turn.provider === 'opencode' && files.length)
+    throw new InputError('Use Codex for attachments. OpenCode currently accepts text only.')
   if (turn.compact) return compact({ ...turn, workspace, mode })
   const dir = await mkdtemp(join(tmpdir(), 'code-from-telegram-'))
   const typing = () =>
@@ -125,7 +127,7 @@ async function run({ message, files, context, request, direct, ...turn }) {
       'Current working directory: ' +
         workspace +
         '. Host access policy: ' +
-        mode +
+        (turn.provider === 'opencode' ? 'inspection only' : mode) +
         '. Check actual errors before reporting missing permissions.',
       direct
         ? 'Private chat.'
@@ -140,7 +142,7 @@ async function run({ message, files, context, request, direct, ...turn }) {
       'Context: ' + JSON.stringify(context),
       'Owner request: ' + (request.trim() || 'Describe the supplied content without taking actions.'),
     ].join('\n')
-    return await runAgent({ ...turn, workspace, mode, prompt, images })
+    return await workflow({ ...turn, request, workspace, mode, prompt, images })
   } finally {
     clearInterval(timer)
     await rm(dir, { recursive: true, force: true, maxRetries: 3 })
@@ -154,7 +156,8 @@ async function main() {
   const store = sessions(join(home, me.id + '-' + owner + '.sqlite'))
   await mkdir(outbox, { recursive: true })
   await mkdir(join(home, 'codex'), { recursive: true, mode: 0o700 })
-  const svc = services({
+  const svc = accounts({
+    openModel: env.OPENCODE_MODEL,
     store,
     root: home,
     workspace,
@@ -166,7 +169,7 @@ async function main() {
   await api('setMyCommands', { commands: commandList, scope: { type: 'chat', chat_id: owner } }).catch(
     () => console.error('Command registration failed.'),
   )
-  const monitor = () => svc.check().catch(() => console.error('Usage check failed.'))
+  const monitor = () => svc.monitor().catch(() => console.error('Usage check failed.'))
   setInterval(monitor, 300000)
   void monitor()
   const handle = bridge({ owner, group, me, store, run, send, mode, svc, progress, download })
@@ -201,7 +204,8 @@ async function main() {
     }
   }
 }
-main().catch(() => {
-  console.error('Startup failed. Check Telegram token, network and local storage.')
-  process.exitCode = 1
-})
+if (import.meta.main)
+  main().catch(() => {
+    console.error('Startup failed. Check Telegram token, network and local storage.')
+    process.exitCode = 1
+  })

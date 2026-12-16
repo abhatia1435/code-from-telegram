@@ -10,6 +10,7 @@ export const help = [
   '/archive   /archived   /restore 2   /delete',
   '',
   '**Work**',
+  '/provider   /workflow   /accounts',
   '/model   /effort   /compact',
   '/queue   /stop   /usage   /health',
   '',
@@ -111,6 +112,7 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
       cmd === 'desktop'
         ? { snapshot: await svc.snapshot(), name: 'Desktop conversation' }
         : { name: title(arg) || 'New conversation' }
+    if (cmd === 'new' && svc?.openModel && !svc.profile()) session.provider = 'opencode'
     session.model = state.model
     session.effort = state.effort
     state.active = list.push(session)
@@ -118,7 +120,11 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
     return reply(...panel({ state, svc, mode, direct, heading: 'New chat' }))
   }
   if (cmd === 'model' || cmd === 'effort') {
-    const models = await svc.models()
+    if (current?.provider === 'opencode')
+      return reply('OpenCode uses ' + code(svc.openModel) + '. Change OPENCODE_MODEL on the host.', [
+        back,
+      ])
+    const models = await (svc.select?.(current?.account) || svc).models()
     const target = current || state
     const model = target.model || state.model || svc.model
     const options =
