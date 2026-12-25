@@ -1,3 +1,5 @@
+import { createSession } from './projects.js'
+import { effective, providerLabel, nativeProvider } from './sessions.js'
 import { randomBytes } from 'node:crypto'
 
 import { btn as button, back, panel, strong, code } from './ui.js'
@@ -10,16 +12,20 @@ export const help = [
   '/archive   /archived   /restore 2   /delete',
   '',
   '**Work**',
+  '/team   /brief   /auto   /plan   /research   /discovery',
+  '/proposal   /memory   /remember   /forget',
+  '/project   /worktree   /changes   /topic   /topics',
+  '/fresh   Restart the current inspection thread',
   '/provider   /workflow   /accounts',
   '/model   /effort   /compact',
-  '/queue   /stop   /usage   /health',
+  '/budget   /queue   /history   /stop   /usage   /health',
   '',
   '**Private chat**',
   '/desktop   /download filename',
   '/login browser   /login device   /logout',
   '',
   '**Groups**',
-  'Send /connect in a group. Mention me or reply with /ask. Use /disconnect in private.',
+  'Send /connect in a group. Mention me or reply with /ask. Use /groups in private to approve more groups or disconnect one.',
 ].join('\n')
 
 export const title = (name) => name.replace(/\s+/g, ' ').trim().slice(0, 64)
@@ -39,9 +45,22 @@ export const commands = new Set([
   'desktop',
 ])
 
-export async function manage({ cmd, arg, state, room, store, reply, svc, direct, mode, blocked }) {
+export async function manage({
+  cmd,
+  arg,
+  state,
+  room,
+  store,
+  reply,
+  svc,
+  direct,
+  mode,
+  blocked,
+  taskStatus,
+}) {
   const { list, active } = state
-  const save = () => store.write(room, state)
+  const before = structuredClone(state)
+  const save = () => store.saveChanges(room, before, state)
   const current = list[active - 1]
   if (['sessions', 'archived', 'search'].includes(cmd)) {
     const query = cmd === 'search' ? arg.toLowerCase() : ''
@@ -71,7 +90,8 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
         (s.archived ? 'Restore  ' : s.n === active ? '✓  ' : '') +
           s.n +
           '   ' +
-          (s.name === 'Desktop copy' ? 'Desktop conversation' : s.name.slice(0, 44)),
+          (s.name === 'Desktop copy' ? 'Desktop conversation' : s.name.slice(0, 44)) +
+          (taskStatus ? ' · ' + taskStatus(s.n) : ''),
         (s.archived ? '/restore ' : '/use ') + s.n,
         s.n === active ? 'success' : undefined,
       ),
@@ -109,27 +129,44 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
       keys,
     )
   }
-  if (blocked) return reply('Busy. Wait or use /stop and /queue clear.')
+  const targetNumber = ['archive', 'delete'].includes(cmd)
+    ? Number(arg || active)
+    : cmd === 'confirm'
+      ? state.pending?.n
+      : active
+  if (
+    !['new', 'desktop', 'use', 'restore'].includes(cmd) &&
+    (typeof blocked === 'function' ? blocked(targetNumber) : blocked)
+  )
+    return reply('Busy. Wait or use /stop and /queue clear.')
   if (cmd === 'new' || cmd === 'desktop') {
     if (cmd === 'desktop' && !direct) return reply('Desktop copies require a DM.')
     const session =
       cmd === 'desktop'
         ? { snapshot: await svc.snapshot(), name: 'Desktop conversation' }
         : { name: title(arg) || 'New conversation' }
-    session.account = state.account
-    if (!state.account && cmd === 'new' && svc?.openModel && !svc.profile())
-      session.provider = 'opencode'
-    if (cmd === 'new' && state.provider) {
-      session.provider = state.provider
-      session.agent = state.agent
-    }
-    session.model = state.model
-    session.effort = state.effort
-    state.active = list.push(session)
+    state.active = list.push(createSession(state, svc, session))
     save()
     return reply(...panel({ state, svc, mode, direct, heading: 'New chat' }))
   }
   if (cmd === 'model' || cmd === 'effort') {
+    const selected = current || state,
+      p = selected.provider
+    if (nativeProvider(p)) {
+      const models = svc.native?.[p]?.models
+      if (!models) return reply('Choose an installed agent with /provider.', [back])
+      if (cmd === 'effort')
+        return reply('Reasoning is managed by ' + providerLabel(p, svc) + '.', [back])
+      const active = selected.nativeModels?.[p] || models[0]
+      if (!models.includes(arg))
+        return reply('Choose a ' + providerLabel(p, svc) + ' model', [
+          ...models.map((m) => [button((active === m ? '✓ ' : '') + m, '/model ' + m)]),
+          back,
+        ])
+      selected.nativeModels = { ...selected.nativeModels, [p]: arg }
+      save()
+      return reply(...panel({ state, svc, mode, direct }))
+    }
     if ((current || state).provider === 'opencode')
       return reply(
         'OpenCode uses ' +
@@ -143,7 +180,7 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
       )
     const models = await (svc.select?.((current || state).account) || svc).models()
     const target = current || state
-    const model = target.model || state.model || svc.select?.(target.account)?.model || svc.model
+    const model = effective(target, svc).model
     const options =
       cmd === 'model'
         ? models.map((m) => m.name)

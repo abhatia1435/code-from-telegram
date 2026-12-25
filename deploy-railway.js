@@ -8,7 +8,7 @@ import { promptSettings } from './install.js'
 
 // Never upload a working checkout. Only ship the runtime and build inputs.
 const modules =
-  'accounts agent permissions usage attachments bridge codex commands index install providers runtime services sessions telegram ui'
+  'accounts agent permissions usage attachments bridge checks codex commands errors groups index install native planning poll projects provider-output providers railway-start release runtime services sessions storage task-queue task-runner team telegram ui verification'
 export function prepare(dir) {
   for (const name of [
     'package.json',
@@ -51,7 +51,7 @@ function railway(cwd, args, input) {
     )
 }
 
-export function provision(account, run, name) {
+export function provision(account, run, name, { standby = false } = {}) {
   run(['init', '--name', name])
   console.log(
     'Created Railway project ' + name + '. If setup stops, check this project before retrying.',
@@ -59,10 +59,12 @@ export function provision(account, run, name) {
   run(['add', '--service', 'bot', '--json'])
   run(['service', 'link', 'bot'])
   run(['volume', 'add', '--mount-path', '/data', '--json'])
-  for (const [key, value] of [
-    ['TELEGRAM_OWNER_ID', String(account.owner)],
-    ['TELEGRAM_BOT_TOKEN', account.token],
-  ]) {
+  for (const [key, value] of standby
+    ? [['CFT_STANDBY', '1']]
+    : [
+        ['TELEGRAM_OWNER_ID', String(account.owner)],
+        ['TELEGRAM_BOT_TOKEN', account.token],
+      ]) {
     run(['variable', 'set', key, '--service', 'bot', '--stdin', '--skip-deploys'], value)
   }
   run(['up', '.', '--path-as-root', '--service', 'bot', '--detach'])
@@ -76,10 +78,12 @@ async function main() {
     run(['--version'])
     if (process.argv[2] === '--check')
       return console.log('Railway package ready. No project created.')
-    if (process.argv.length > 2) throw Error('Use --check or no arguments.')
+    const standby = process.argv[2] === '--standby'
+    if (process.argv.length > 2 && (!standby || process.argv.length > 3))
+      throw Error('Use --check, --standby or no arguments.')
     run(['whoami'])
-    const account = identity(await promptSettings(true))
-    const me = await verifyTelegram(account)
+    const account = standby ? undefined : identity(await promptSettings(true))
+    const me = standby ? undefined : await verifyTelegram(account)
     const name = 'code-from-telegram-' + randomUUID().slice(0, 8)
     let linked = false
     try {
@@ -90,10 +94,15 @@ async function main() {
           if (args[0] === 'init') linked = true
         },
         name,
+        { standby },
       )
     } finally {
       if (linked) run(['unlink', '--yes'])
     }
+    if (standby)
+      return console.log(
+        'Standby deployment submitted. Check for Standby ready in Railway logs. No Telegram credentials were sent.',
+      )
     console.log(
       'Deployment submitted. Check the Railway logs for Polling @' +
         me.username +

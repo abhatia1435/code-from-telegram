@@ -28,6 +28,13 @@ export function upgrade(db) {
   }
 }
 
+export const nativeProvider = (p) => p === 'claude' || p === 'gemini'
+export function providerLabel(p, svc) {
+  return (
+    svc?.native?.[p]?.label ||
+    { claude: 'Claude Code', gemini: 'Gemini CLI', opencode: 'OpenCode', codex: 'Codex' }[p]
+  )
+}
 export function route(session, svc) {
   const provider = session.provider || 'codex'
   const account = session.account || 'main'
@@ -35,18 +42,30 @@ export function route(session, svc) {
   const own = account === 'main' && identity === svc?.namespace?.()
   const alias = provider === 'opencode' ? session.agent : undefined
   const openModel = alias ? svc?.modelsByAgent?.[alias] : svc?.openModel
-  const key =
-    provider === 'codex'
+  const native = svc?.native?.[provider]
+  const key = nativeProvider(provider)
+    ? provider + ':' + (native?.driver || 'native')
+    : provider === 'codex'
       ? 'codex:' + account + (identity && !own ? ':' + identity : '')
       : alias
         ? 'opencode:' + alias + ':' + openModel
         : 'opencode:local'
   return {
     provider,
+    selectedModel:
+      provider === 'codex'
+        ? effective(session, svc).model
+        : nativeProvider(provider)
+          ? native && (session.nativeModels?.[provider] || native.models[0])
+          : openModel,
     account,
     key,
-    openModel,
     id: session.threads?.[key],
     workflow: session.workflow || 'solo',
   }
+}
+
+export function effective(session, svc) {
+  const login = svc?.select?.(session.account) || svc
+  return { model: session.model || login?.model, effort: session.effort }
 }

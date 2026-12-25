@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto'
 
 const levels = ['read-only', 'workspace-write', 'danger-full-access']
 export function bounded(ceiling, requested) {
+  if (ceiling === 'confirm-full')
+    return requested === 'danger-full-access' ? requested : 'read-only'
   const maximum = levels.indexOf(ceiling)
   if (maximum < 0) return 'read-only'
   if (!requested) return ceiling
@@ -21,15 +23,18 @@ export function permissions(ceiling, btn, back, label) {
       ])
     if (inspect)
       return reply('This agent is limited to inspection. Choose Codex to edit files.', [back])
-    const max = levels.indexOf(ceiling)
+    const confirmOnly = ceiling === 'confirm-full'
+    const max = confirmOnly ? 2 : levels.indexOf(ceiling)
     if (!arg)
       return reply(
         '**Session access**\n\nHost limit   ' +
           label(ceiling) +
-          '\nAsk me pauses each task before workspace edits are allowed. Research and reviews remain read only.',
+          (confirmOnly
+            ? '\nEach chat starts read only. Confirm full access here to allow edits in this chat.'
+            : '\nAsk me pauses each task before workspace edits are allowed. Research and reviews remain read only.'),
         [
           [btn('Read only', '/access read-only')],
-          ...(max >= 1
+          ...(!confirmOnly && max >= 1
             ? [[btn('Workspace', '/access workspace-write'), btn('Ask me', '/access ask')]]
             : []),
           ...(max === 2 ? [[btn('Full access', '/access full', 'danger')]] : []),
@@ -55,7 +60,10 @@ export function permissions(ceiling, btn, back, label) {
       max === 2
     ) {
       session.permission = 'danger-full-access'
-    } else if (arg === 'read-only' || (max >= 1 && ['workspace-write', 'ask'].includes(arg))) {
+    } else if (
+      arg === 'read-only' ||
+      (!confirmOnly && max >= 1 && ['workspace-write', 'ask'].includes(arg))
+    ) {
       session.permission = arg
     } else return reply('Access unavailable. Check the host policy or reopen /access.', [back])
     pending = undefined

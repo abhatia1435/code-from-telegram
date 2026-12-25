@@ -22,7 +22,6 @@ fi
 case "${1:-serve}" in
   check) exec node install.js --check ;;
   serve)
-    node install.js --check
-    exec node index.js ;;
+    exec node railway-start.js ;;
   *) echo 'Expected check or serve.' >&2; exit 1 ;;
 esac

@@ -98,7 +98,7 @@ function setup(t, connected = true, extra = {}) {
     me: { id: 2, username: 'test_bot' },
     svc,
     store,
-    mode: 'danger-full-access',
+    mode: extra.mode || 'danger-full-access',
     send: telegram(api).send,
     run: async (turn) => {
       turns.push(turn)
@@ -379,4 +379,113 @@ test('full access requires a fresh confirmation, is scoped to one session and a 
   await msg('inspect only')
   await tap(/Read only/)
   assert.equal(turns[2].permission, 'read-only')
+})
+
+const native = { claude: { models: ['default', 'sonnet'] }, gemini: { models: ['default'] } }
+test('native agent buttons keep four histories and respect /fresh and the model picker', async (t) => {
+  const { msg, tap, turns } = setup(t, true, {
+    native,
+    openModel: 'test/base',
+    claudeModel: 'anthropic/alias',
+  })
+  await msg('first')
+  for (const name of ['Claude Code', 'Gemini CLI', 'OpenCode', 'Claude Code', 'Codex']) {
+    await msg('/provider')
+    await tap(new RegExp('^' + name))
+    if (name === 'Claude Code' && turns.length === 1) {
+      await msg('/model')
+      await tap(/sonnet/)
+      assert.match((await msg('/access')).text, /inspection/)
+      assert.match((await msg('/usage')).text, /Claude Code/)
+    }
+    await msg('next')
+  }
+  assert.deepEqual(
+    turns.map((x) => x.provider),
+    ['codex', 'claude', 'gemini', 'opencode', 'claude', 'codex'],
+  )
+  assert.deepEqual(
+    turns.map((x) => x.model),
+    ['test', 'sonnet', 'default', 'test/base', 'sonnet', 'test'],
+  )
+  assert.deepEqual(
+    turns.map((x) => x.id),
+    [undefined, undefined, undefined, undefined, 'test-2', 'test-1'],
+  )
+  await msg('/provider gemini')
+  await msg('/fresh confirm')
+  await msg('another')
+  assert.equal(turns[6].id, undefined)
+})
+test('native chat needs no Codex login', async (t) => {
+  const { msg, turns } = setup(t, false, { native })
+  await msg('/provider claude')
+  await msg('first')
+  assert.equal(turns[0]?.provider, 'claude')
+})
+
+test('native and OpenCode aliases coexist without sharing thread IDs or falling back when a CLI disappears', async (t) => {
+  const { msg, tap, svc, turns } = setup(t, true, {
+    native: structuredClone(native),
+    claudeModel: 'anthropic/alias',
+  })
+  await msg('/provider')
+  await tap(/^Claude via OpenCode/)
+  await msg('alias')
+  await msg('/provider claude')
+  await msg('native')
+  await msg('/provider claude-open')
+  await msg('alias again')
+  assert.deepEqual(
+    turns.map((t) => [t.provider, t.id]),
+    [
+      ['opencode', undefined],
+      ['claude', undefined],
+      ['opencode', 'test-1'],
+    ],
+  )
+  await msg('/provider claude')
+  delete svc.native.claude
+  assert.match((await msg('blocked')).text, /installed agent/)
+  assert.equal(turns.length, 3)
+})
+
+test('account labels stay private while switches and alerts use stable slots', async (t) => {
+  let warning
+  const { msg, tap, logins, svc, turns } = setup(t, true, {
+    labels: { main: 'Team A', work: 'Team B' },
+    notify: async (text) => {
+      warning = text
+    },
+  })
+  logins.add('work')
+  assert.match((await msg('/accounts')).text, /Team A.*Team B/s)
+  await tap(/Team B/)
+  assert.match((await tap(/Use Team B/)).text, /Team B/)
+  await msg('go')
+  assert.equal(turns.at(-1).account, 'work')
+  assert.match((await msg('/menu')).text, /Team B/)
+  assert.doesNotMatch((await msg('/menu', { chat: { id: -1, type: 'group' } })).text, /Team [AB]/)
+  await svc.monitor()
+  assert.match(warning, /Team A.*Team B/s)
+  assert.throws(() => setup(t, true, { labels: { main: 'Same', work: 'same' } }), /labels/)
+  assert.throws(() => setup(t, true, { labels: { work: 'bad\nname' } }), /label/)
+})
+
+test('confirm-full hosts require private confirmation and default new sessions to read only', async (t) => {
+  const { msg, tap, turns, buttons } = setup(t, true, { mode: 'confirm-full' })
+  await msg('/new first')
+  await msg('/access')
+  assert.ok(!buttons().some((b) => /Workspace|Ask me/.test(b.text)))
+  assert.match((await msg('/access workspace-write')).text, /unavailable/)
+  await msg('one')
+  await msg('/access full')
+  await tap(/Confirm full access/)
+  await msg('two')
+  await msg('/new second')
+  await msg('three')
+  assert.deepEqual(
+    turns.map((x) => x.permission),
+    ['read-only', 'danger-full-access', 'read-only'],
+  )
 })

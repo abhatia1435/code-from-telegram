@@ -1,7 +1,18 @@
 import { btn, render, strong } from './ui.js'
 
+export function taskFooter(elapsed, tokens, capacity = '') {
+  const seconds = Math.max(0, Math.floor(elapsed / 1000))
+  const duration =
+    seconds >= 60 ? Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's' : seconds + 's'
+  const count =
+    tokens == null
+      ? 'tokens unavailable'
+      : (tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'K' : String(tokens)) + ' tokens'
+  return duration + ' • ' + count + (capacity ? '\n\n' + capacity : '')
+}
+
 const scoped =
-  /^\/(?:mode|access|grant|inspect|fresh|archive|rename|delete|compact|worktree|project|queue|account|provider|workflow|model|effort|settings)\b/
+  /^\/(?:mode|access|grant|inspect|fresh|archive|rename|delete|compact|worktree|project|changes|diff|checks|release|tools|budget|history|queue|account|provider|workflow|model|effort|settings)\b/
 function bindButtons(keys, tag) {
   if (!tag || !keys) return keys
   return keys.map((row) =>
@@ -14,7 +25,7 @@ function bindButtons(keys, tag) {
 }
 
 export function telegram(api) {
-  async function send(m, value, keys, editId = m.editId) {
+  async function send(m, value, keys, editId = m.editId, footer = '') {
     const pages = render(value)
     let first
     for (const [index, page] of pages.entries()) {
@@ -22,6 +33,7 @@ export function telegram(api) {
         chat_id: m.chat.id,
         link_preview_options: { is_disabled: true },
         ...page,
+        text: page.text + (footer ? '\n\n' + footer : ''),
         reply_markup:
           keys && index === pages.length - 1
             ? { inline_keyboard: bindButtons(keys, m.sessionTag?.()) }
@@ -48,33 +60,34 @@ export function telegram(api) {
     }
     return first
   }
-  function progress(m, n, compact, name, stop = '/stop') {
+  function progress(m, n, compact, name, stop = '/stop', check) {
     const start = Date.now()
+    let tokens, readCapacity
     const trail = []
-    let label = compact ? 'Compacting conversation' : 'Working'
-    const update = (kind) => {
-      const next = {
-        review: 'Independent review',
-        command_execution: 'Running a command',
-        file_change: 'Editing files',
-        mcp_tool_call: 'Using a tool',
-        web_search: 'Searching the web',
-        reasoning: 'Thinking',
-        agent_message: 'Writing a reply',
-        command_done: 'Command completed',
-        command_failed: 'Command failed',
-        files_done: 'Updated files',
-      }[kind]
+    let label = check ? 'Running ' + check : compact ? 'Compacting conversation' : 'Working'
+    const update = (kind, text) => {
+      const next =
+        kind === 'commentary' && typeof text === 'string'
+          ? text.replace(/\s+/g, ' ').trim().slice(0, 180)
+          : {
+              classifier: 'Choosing workflow',
+              researcher: 'Researching',
+              planner: 'Drafting plan',
+              review: 'Independent review',
+              reasoning: 'Thinking',
+              agent_message: 'Writing a reply',
+            }[kind]
       if (next && next !== label) {
         label = next
         trail.push(next)
+        if (trail.length > 4) trail.shift()
       }
     }
     const activity = () =>
       trail.length
         ? '\n\n' +
           trail
-            .slice(-6)
+            .slice(-4)
             .map((x) => '>>> ' + x)
             .join('\n')
         : ''
@@ -103,11 +116,34 @@ export function telegram(api) {
     }, 4000)
     const finish = async (answer, keys) => {
       clearInterval(timer)
-      const summary = trail.length >= 3 ? activity() + '\n\n' : ''
-      return send(m, summary.trimStart() + answer, keys, await pending)
+      const elapsed = Date.now() - start
+      let capacity = ''
+      if (!check && elapsed >= 300000) {
+        try {
+          capacity = (await readCapacity?.()) || 'Capacity unavailable'
+        } catch {
+          capacity = 'Capacity unavailable'
+        }
+      }
+      const summary = trail.length ? activity() + '\n\n' : ''
+      return send(
+        m,
+        summary.trimStart() + answer,
+        keys,
+        await pending,
+        check && tokens === null
+          ? Math.ceil(elapsed / 1000) + 's · Checks'
+          : taskFooter(elapsed, tokens, capacity),
+      )
     }
     return {
       update,
+      usage: (count) => {
+        if (Number.isFinite(count) && count >= 0) tokens = (tokens ?? 0) + count
+      },
+      capacity: (read) => {
+        readCapacity = read
+      },
       finish,
       stop: () => {
         trail.length = 0
@@ -125,15 +161,16 @@ export function callbackMessage(q, owner, bot) {
     q.from?.id !== owner ||
     q.from.is_bot ||
     q.message?.from?.id !== bot ||
-    !/^\/(?:balance|tune|agents|mode|access|grant|setup|alerts|inspect|signin|signout|logout|browser|device|addaccount|accounts|account|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
+    !/^\/(?:download|draft|team|cfg|proposal|approve|reject|revise|memory|groups|disconnect|allowgroup|topics|fresh|project|worktree|balance|tune|agents|mode|access|grant|setup|alerts|inspect|signin|signout|logout|browser|device|addaccount|accounts|account|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|changes|diff|checks|release|tools|budget|history|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
       data,
     )
   )
     return
   const { chat, message_id, message_thread_id, is_topic_message } = q.message
-  const action = /^\/(pick|stop|compact|grant|balance|tune|browser|device|login|dismiss)\b/.test(
-    data,
-  )
+  const action =
+    /^\/(checks|download|draft|approve|revise|pick|stop|compact|grant|balance|tune|browser|device|login|dismiss)\b/.test(
+      data,
+    )
   return {
     chat,
     message_id,

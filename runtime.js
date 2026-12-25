@@ -37,7 +37,7 @@ export function runtime({ defaultMode = 'read-only', defaultWorkspace = '.', def
   const account = identity(env)
   delete env.TELEGRAM_BOT_TOKEN
   const mode = env.ACCESS || (env.CFT_HOME ? 'read-only' : defaultMode)
-  if (!['read-only', 'workspace-write', 'danger-full-access'].includes(mode))
+  if (!['read-only', 'workspace-write', 'confirm-full', 'danger-full-access'].includes(mode))
     throw Error('Invalid ACCESS setting.')
   const workspace = resolve(
     env.WORKSPACE || (env.CFT_HOME ? join(home, 'workspace') : defaultWorkspace),

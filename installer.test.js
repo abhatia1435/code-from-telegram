@@ -182,3 +182,87 @@ test('installed launcher answers the owner /start with an inline menu and isolat
   assert.ok(statSync(join(home, '123-456.sqlite')).isFile())
   assert.ok(statSync(join(home, 'outbox')).isDirectory())
 })
+
+test('Railway standby packages the worker without requiring credentials or starting Telegram', async (t) => {
+  const dir = fixture(t)
+  prepare(dir)
+  const calls = []
+  provision(undefined, (args, input) => calls.push({ args, input }), 'preview', { standby: true })
+  assert.ok(calls.find((c) => c.args.includes('CFT_STANDBY') && c.input === '1'))
+  assert.ok(!calls.some((c) => c.args.join(' ').includes('TELEGRAM_')))
+  const { boot } = await import('./railway-start.js')
+  let callsToBot = 0
+  const mode = await boot({ CFT_HOME: dir, CFT_STANDBY: '1' }, async () => {
+    callsToBot++
+  })
+  assert.equal(mode, 'standby')
+  await assert.rejects(boot({
+    CFT_HOME: dir,
+    CFT_STANDBY: '1',
+    OPENCODE_MODEL: 'sample/model',
+    OPENCODE_BIN: join(dir, 'missing-cli'),
+  }, () => { callsToBot++ }), {code:'ENOENT'})
+  assert.equal(callsToBot, 0)
+  await assert.rejects(
+    boot({ CFT_HOME: dir, CFT_STANDBY: 'oops' }, async () => {
+      callsToBot++
+    }),
+  )
+  assert.equal(callsToBot, 0)
+})
+
+test('configured GitHub repositories appear in the project picker without overwriting local work or passing secrets to agents', async (t) => {
+  const { boot } = await import('./railway-start.js')
+  const root = fixture(t)
+  const env = {
+    CFT_HOME: root,
+    CFT_GITHUB_REPOS: JSON.stringify({ demo: 'example/demo' }),
+    CFT_GITHUB_TOKEN: 'fake',
+  }
+  const folder = join(root, 'workspace', 'demo')
+  const clone = async (url, path, key) => {
+    assert.equal(url, 'https://github.com/example/demo.git')
+    assert.equal(key, 'fake')
+    mkdirSync(path, { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: path })
+    execFileSync('git', ['remote', 'add', 'origin', url], { cwd: path })
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.org',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'first',
+      ],
+      { cwd: path },
+    )
+  }
+  const start = async () => {
+    const { projects } = await import('./projects.js')
+    assert.equal(env.CFT_GITHUB_TOKEN, undefined)
+    assert.equal(projects(join(root, 'workspace'), env.PROJECTS).directory('demo'), folder)
+  }
+  await boot(env, start, clone)
+  writeFileSync(join(folder, 'local.txt'), 'unsaved')
+  await boot(
+    { ...env, PROJECTS: undefined },
+    async () => {},
+    async () => assert.fail('cloned again'),
+  )
+  assert.equal(readFileSync(join(folder, 'local.txt'), 'utf8'), 'unsaved')
+  for (const spec of [
+    { demo: 'example/other' },
+    { bad: '../bad' },
+    { other: 'https://evil.example/path' },
+    { '../bad': 'owner/repo' },
+  ]) {
+    await assert.rejects(
+      boot({ CFT_HOME: root, CFT_GITHUB_REPOS: JSON.stringify(spec) }, async () => {}, clone),
+    )
+  }
+})

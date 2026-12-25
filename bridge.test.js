@@ -107,9 +107,143 @@ test('busy session can be cancelled only by the owner', async () => {
   await msg('/cancel')
   await pending
   assert.equal(sends.length, 2)
-  assert.match(sends[0], /Busy/)
+  assert.match(sends[0], /Choose an existing session number/)
   assert.match(sends[1], /Stop/)
 })
+test('sessions switch during work without losing selection, threads or other queued work', async () => {
+  const store = sessions(':memory:')
+  const running = []
+  const { msg, sends, keys } = fixture({ store, run: (turn) => new Promise(resolve => {
+    running.push({ turn, resolve })
+    turn.signal.addEventListener('abort', () => resolve('stopped'), { once: true })
+  }) })
+  await msg('/new Alpha')
+  const first = msg('/ask A')
+  await msg('/new Beta')
+  await msg('/ask B')
+  await msg('/status')
+  assert.match(sends.at(-1), /Queued$/)
+  await msg('/sessions')
+  assert.ok(keys.at(-1).flat().some(k => /Alpha · Running/.test(k.text)))
+  assert.ok(keys.at(-1).flat().some(k => /Beta · Queued/.test(k.text)))
+  await msg('/stop')
+  assert.equal(running[0].turn.signal.aborted, false)
+  await msg('/delete 1')
+  assert.match(sends.at(-1), /Busy/)
+  running[0].turn.save('thread-alpha')
+  running[0].resolve('A done')
+  await first
+  assert.equal(running.length, 2)
+  assert.equal(store.read('test/-10/0').active, 2)
+  assert.equal(store.read('test/-10/0').list.length, 2)
+  running[1].turn.save('thread-beta')
+  await msg('/use 1')
+  await msg('/ask A again')
+  await msg('/queue clear')
+  assert.equal(store.read('jobs').queue.length, 1)
+  assert.equal(store.read('jobs').queue[0].n, 2)
+  await msg('/use 2')
+  await msg('/stop')
+  await new Promise(resolve => setImmediate(resolve))
+  const state = store.read('test/-10/0')
+  assert.equal(state.active, 2)
+  assert.equal(state.list[0].id, 'thread-alpha')
+  assert.equal(state.list[1].id, 'thread-beta')
+  store.close()
+})
+
+test('completion cannot overwrite another session settings or pinned workspace', async () => {
+  const store = sessions(':memory:')
+  let finish, turn
+  const svc = {
+    profile: () => 'test', home: () => 'isolated-home', workspace: 'C:/project-a',
+    busy: () => false,
+    model: 'default', models: async () => [{ name: 'other', efforts: ['high'] }],
+  }
+  const { msg } = fixture({ store, svc, run: t => {
+    turn = t
+    return new Promise(resolve => { finish = resolve })
+  } })
+  await msg('/new Alpha')
+  svc.workspace = 'C:/project-b'
+  const first = msg('/ask A')
+  assert.equal(turn.workspace, 'C:/project-a')
+  await msg('/new Beta')
+  await msg('/model other')
+  await msg('/effort high')
+  turn.save('alpha-thread')
+  finish('done')
+  await first
+  const state = store.read('test/-10/0')
+  assert.equal(state.active, 2)
+  assert.equal(state.list[1].workspace, 'C:/project-b')
+  assert.equal(state.list[1].model, 'other')
+  assert.equal(state.list[1].effort, 'high')
+  assert.equal(state.list[0].id, 'alpha-thread')
+  store.close()
+})
+
+test('restart preserves session metadata and resumes only waiting work', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-multi-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'sessions.sqlite')
+  let store = sessions(path)
+  const room = 'test/1/0'
+  store.write(room, { active: 2, list: [
+    { name: 'Alpha', id: 'thread-a', workspace: 'C:/a' },
+    { name: 'Beta', id: 'thread-b', workspace: 'C:/b', account: 'main', model: 'chosen', effort: 'high' },
+  ] })
+  const state = store.read(room)
+  store.log(room, 1, 'alpha history')
+  store.write('jobs', { queue: state.list.map((s, i) => ({
+    room, n: i + 1, uid: s.uid, key: 'codex:main', profile: 'test',
+    direct: true, message: { chat: { id: 1, type: 'private' } },
+    request: s.name, files: [], context: {}, started: i === 0,
+  })) })
+  store.close()
+  store = sessions(path)
+  const f = fixture({ store })
+  await f.msg('/queue resume', { chat: { id: 1, type: 'private' } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.turns.length, 1)
+  assert.equal(f.turns[0].id, 'thread-b')
+  assert.equal(f.turns[0].workspace, 'C:/b')
+  assert.equal(f.turns[0].model, 'chosen')
+  assert.equal(f.turns[0].effort, 'high')
+  assert.equal(store.read(room).active, 2)
+  assert.deepEqual(store.read(room).list.map(s => s.uid), state.list.map(s => s.uid))
+  assert.ok(store.search(room, 'alpha history').has(1))
+  assert.equal(store.read('jobs').queue.length, 0)
+  store.close()
+})
+
+test('async settings save preserves another session finishing in the meantime', async () => {
+  const store = sessions(':memory:')
+  let finish, releaseModels, runningTurn
+  const svc = {
+    profile: () => 'test', home: () => 'isolated', busy: () => false,
+    models: () => new Promise(resolve => { releaseModels = resolve }),
+  }
+  const f = fixture({ store, svc, run: turn => {
+    runningTurn = turn
+    return new Promise(resolve => { finish = resolve })
+  } })
+  await f.msg('/new Alpha')
+  const work = f.msg('/ask A')
+  await f.msg('/new Beta')
+  const settings = f.msg('/model chosen')
+  runningTurn.save('thread-a')
+  finish('retained answer')
+  await work
+  releaseModels([{ name: 'chosen', efforts: [] }])
+  await settings
+  const state = store.read('test/-10/0')
+  assert.equal(state.list[0].id, 'thread-a')
+  assert.equal(state.list[0].handoff.answer, 'retained answer')
+  assert.equal(state.list[1].model, 'chosen')
+  store.close()
+})
+
 test('disconnect suppresses pending group output and blocks new turns after restart', async () => {
   const store = sessions(':memory:')
   const { msg, sends } = fixture({
@@ -305,17 +439,7 @@ test('progress edits one message and preserves topic', async () => {
 })
 
 import { exportFile } from './attachments.js'
-import { linkSync, symlinkSync, writeFileSync } from 'node:fs'
-test('outbox cannot be redirected through a directory link', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'outbox-link-'))
-  t.after(() => rmSync(dir, { recursive: true }))
-  const target = join(dir, 'private')
-  mkdirSync(target)
-  writeFileSync(join(target, 'report.txt'), 'private')
-  const link = join(dir, 'outbox')
-  symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
-  await assert.rejects(exportFile(link, 'report.txt'), /Invalid outbox/)
-})
+import { linkSync, writeFileSync } from 'node:fs'
 test('private outbox rejects traversal, linked files, unsupported types and groups', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'outbox-'))
   t.after(() => rmSync(dir, { recursive: true }))

@@ -1,3 +1,4 @@
+import { effective, providerLabel, nativeProvider } from './sessions.js'
 import { bounded } from './permissions.js'
 export const btn = (text, callback_data, style) => ({
   text,
@@ -9,6 +10,7 @@ export const code = (s) => '`' + String(s).replace(/[`\n]/g, ' ') + '`'
 export const strong = (s) => '**' + String(s).replace(/[*`\n]/g, ' ') + '**'
 export const access = (mode) =>
   ({
+    'confirm-full': 'Full access with confirmation',
     'workspace-write': 'Workspace write',
     'danger-full-access': 'Full access',
     'read-only': 'Read only',
@@ -19,9 +21,28 @@ export const commandList = Object.entries({
   mode: 'Choose Simple or Advanced mode',
   access: 'See or reduce session permissions',
   alerts: 'Manage usage alerts',
+  brief: 'Customize role instructions for a project',
+  team: 'Configure project roles, models and workflow',
+  auto: 'Classify a request without making edits',
+  plan: 'Draft a plan for approval',
+  research: 'Investigate without changing files',
+  discovery: 'Research and propose a plan',
+  proposal: 'View, revise or approve your plan',
+  memory: 'See project notes in this chat',
+  remember: 'Save a project note',
+  forget: 'Remove a numbered note',
   addaccount: 'Connect another Codex login',
   account: 'Select a login for this chat',
   accounts: 'View logins and usage',
+  groups: 'Manage allowed groups in private chat',
+  topics: 'List linked topic projects in private chat',
+  topic: 'Set the project for this forum topic',
+  project: 'Choose a project for this topic or chat',
+  worktree: 'New chat on a separate Git branch',
+  changes: 'Summarize work since this worktree started',
+  diff: 'Preview tracked source changes in private chat',
+  checks: 'Run project tests in a private worktree',
+  release: 'Preview a draft pull request and release notes',
   provider: 'Choose Codex, OpenCode, Claude or Gemini',
   workflow: 'Choose solo or reviewed mode',
   sessions: 'Switch or manage conversations',
@@ -30,6 +51,8 @@ export const commandList = Object.entries({
   model: 'Choose a model',
   effort: 'Adjust reasoning effort',
   usage: 'Limits and reset times',
+  budget: 'Daily project token limit in private chat',
+  history: 'Recent tasks in this session',
   queue: 'View pending work',
   stop: 'Interrupt this task',
   health: 'Check the host and connection',
@@ -51,68 +74,139 @@ export const basicCommands = commandList.filter(({ command }) =>
     .includes(command),
 )
 
-export function panel({ state, svc, mode, direct, paused, busy, heading }) {
+export function morePanel({ state, direct, svc }) {
+  const s = state.list[state.active - 1]
+  const workspace = s?.workspace || svc?.workspace
+  const rows = [
+    [btn('Settings', '/settings'), btn('Access', '/access'), btn('Memory', '/memory')],
+    ...(direct
+      ? [[btn('Groups', '/groups'), btn('Topics', '/topics'), btn('Budget', '/budget')]]
+      : []),
+    [btn('Health', '/health'), btn('Help', '/help')],
+    back,
+  ]
+  return [
+    [
+      '**More controls**',
+      s?.name ? strong(s.name) : 'Current conversation',
+      ...(direct && workspace ? ['', '**Workspace**', code(workspace)] : []),
+    ].join('\n'),
+    rows,
+  ]
+}
+
+export function panel({ state, svc, mode, direct, paused, busy, heading, taskStatus, team }) {
   const s = state.list[state.active - 1]
   const sessionAccess = s?.permission === 'ask' ? 'Ask me' : access(bounded(mode, s?.permission))
   const view = state.views?.[s ? s.project || 'default' : state.project || 'default']
   const name = s?.name === 'Desktop copy' ? 'Desktop conversation' : s?.name
-  const open = (s || state).provider === 'opencode'
-  const agent = (s || state).agent
-  const openLabel = agent === 'claude' ? 'Claude' : agent === 'gemini' ? 'Gemini' : 'OpenCode'
-  const model = open
-    ? (agent ? svc.modelsByAgent?.[agent] : svc.openModel) || 'Unavailable'
-    : s?.model ||
-      state.model ||
-      svc?.select?.((s || state).account)?.model ||
-      svc?.model ||
-      'Default'
-  const effort = s?.effort || state.effort || 'auto'
-  const status = paused ? 'Paused' : busy ? 'Working' : 'Ready'
+  team ??= svc?.teamFor?.(s ? s.project || 'default' : state.project || 'default')
+  if (view === 'simple' && !s?.plan) team = undefined
+  const dev = team?.roles.developer
+  const provider = dev?.provider || (s || state).provider || 'codex'
+  const open = provider !== 'codex'
+  const agent = dev ? undefined : (s || state).agent
+  const openLabel = agent
+    ? providerLabel(agent, svc).split(' ')[0] + ' via OpenCode'
+    : providerLabel(provider, svc)
+  const model =
+    dev?.model ||
+    (open
+      ? (nativeProvider(provider)
+          ? (s || state).nativeModels?.[provider] || svc.native?.[provider]?.models[0]
+          : agent
+            ? svc.modelsByAgent?.[agent]
+            : svc.openModel) || 'Unavailable'
+      : effective(s || state, svc).model || 'Default')
+  const effort = dev ? 'auto' : effective(s || state, svc).effort || 'auto'
+  const status =
+    s?.plan && (!taskStatus || taskStatus === 'Ready')
+      ? 'Awaiting plan approval'
+      : taskStatus || (paused ? 'Paused' : busy ? 'Working' : 'Ready')
+  const advanced =
+    view === 'advanced' || (!view && Boolean(team?.revision || s?.workflow === 'reviewed'))
+  const label = open
+    ? openLabel
+    : direct
+      ? 'Codex · ' +
+        (svc?.accountLabel?.(s?.account || state.account) || s?.account || state.account || 'main')
+      : 'Codex'
+  const permission = open
+    ? 'Inspection only'
+    : ['plan', 'auto', 'research', 'discovery'].includes(team?.flow)
+      ? 'Read only · development ' + sessionAccess
+      : sessionAccess
+  const workspace = s?.workspace || svc?.workspace
+  const statusIcon =
+    { Ready: '🟢', Running: '🔵', Working: '🔵', Paused: '⏸', Queued: '⏳' }[status] || '🟠'
   const lines = [
-    strong(heading || 'Code from Telegram'),
+    strong(name || 'Code from Telegram'),
+    ...(s?.project ? ['📁 ' + code(s.project) + (s.branch ? ' · ' + code(s.branch) : '')] : []),
     '',
-    name ? 'Session   ' + strong(name) : 'Send a message to start a conversation.',
-    'Agent     ' +
-      (open
-        ? openLabel
-        : direct
-          ? 'Codex (' + (s?.account || state.account || 'main') + ')'
-          : 'Codex') +
-      '  /  ' +
-      (s?.workflow || 'solo'),
-    'Model      ' + code(model) + (open ? '' : '  /  ' + effort),
-    'Access    ' + (open ? 'Inspection only' : sessionAccess),
+    label + ' · ' + code(model),
+    ...(open ? [] : ['Reasoning · ' + effort]),
+    'Access · ' + permission,
+    ...(direct && workspace && !s?.project ? ['', code(workspace)] : []),
+    ...(!name ? ['', 'Send a message to start a conversation.'] : []),
+    '',
+    statusIcon +
+      '  ' +
+      (advanced ? 'Advanced · ' + (team?.flow || s?.workflow || 'solo') : 'Simple') +
+      ' · ' +
+      status,
   ]
-  if (direct && svc?.workspace) lines.push('', '**Workspace**', code(svc.workspace))
-  const advanced = view === 'advanced' || (!view && Boolean(s?.workflow === 'reviewed'))
   if (!advanced && !heading) {
     const basic = [
       [btn('＋  New chat', '/new', 'primary'), btn('Sessions', '/sessions')],
-      [btn('Agent', '/provider'), btn('Model', '/model'), btn('Reasoning', '/effort')],
+      [
+        btn('Agent', '/provider'),
+        btn('Model', '/model'),
+        ...(open ? [] : [btn('Reasoning', '/effort')]),
+      ],
       [
         ...(direct ? [btn('Accounts', '/accounts')] : []),
         btn('Usage', '/usage'),
         btn('Access', '/access'),
       ],
-      [btn('Settings', '/settings'), btn('Help', '/help')],
+      [btn('Projects', '/project'), btn('Settings', '/settings'), btn('Help', '/help')],
       ...(s?.plan ? [[btn('Pending plan', '/proposal')]] : []),
       ...(status === 'Paused' ? [[btn('Recover queue', '/queue')]] : []),
       [btn('Advanced mode', '/mode advanced')],
     ]
-    return [lines.join('\n').replace(/  \/  (solo|reviewed)(?=\n)/, '') + '\n\n' + status, basic]
+    return [lines.join('\n'), basic]
   }
   const keys = [
-    [btn('＋  New chat', '/new', 'primary'), btn('Sessions', '/sessions')],
     [
-      btn('Provider', '/provider'),
-      btn('Workflow', '/workflow'),
-      ...(direct ? [btn('Accounts', '/accounts')] : []),
+      btn('＋  New chat', '/new', 'primary'),
+      btn('Sessions', '/sessions'),
+      btn('Projects', '/project'),
     ],
-    [btn('Model', '/model'), btn('Reasoning', '/effort')],
-    [btn('Usage', '/usage'), btn('Queue', '/queue'), btn('Health', '/health')],
-    [btn('Session settings', '/settings'), btn('Help', '/help')],
+    [
+      btn('Agent', dev && direct ? '/team' : '/provider'),
+      ...(dev ? [] : [btn('Model', '/model'), ...(open ? [] : [btn('Reasoning', '/effort')])]),
+    ],
+    [
+      btn('Workflow', direct && team?.flow ? '/team' : '/workflow'),
+      ...(direct ? [btn('Project team', '/team')] : []),
+      ...(s?.plan ? [btn('Plan', '/proposal', 'primary')] : []),
+    ],
+    ...(s?.baseCommit
+      ? [
+          [
+            btn('Changes', '/changes'),
+            ...(direct && svc?.checks?.[s.project] ? [btn('Run checks', '/checks')] : []),
+            ...(direct ? [btn('Release', '/release')] : []),
+          ],
+        ]
+      : []),
+    [btn('Queue', '/queue'), btn('History', '/history'), btn('Usage', '/usage')],
+    [
+      ...(direct ? [btn('Accounts', '/accounts')] : []),
+      btn('More', '/tools'),
+      btn('Simple mode', '/mode simple'),
+    ],
   ]
-  keys.push([btn('Access', '/access'), btn('Simple mode', '/mode simple')])
+  if (open) keys.push([btn('Fresh ' + openLabel + ' thread', '/fresh')])
   if (heading)
     return [
       [
@@ -120,13 +214,13 @@ export function panel({ state, svc, mode, direct, paused, busy, heading }) {
         strong(name || 'New conversation'),
         '',
         code(model) + '  /  ' + (open ? 'Inspection only' : sessionAccess),
-        direct && svc?.workspace ? code(svc.workspace) : '',
+        direct && (s?.workspace || svc?.workspace) ? code(s?.workspace || svc.workspace) : '',
         '',
         'Send a message to continue.',
       ].join('\n'),
       [[btn('Rename', '/rename'), btn('Sessions', '/sessions')], back],
     ]
-  return [lines.join('\n') + '\n\n' + status, keys]
+  return [lines.join('\n'), keys]
 }
 
 export function splitChoices(answer) {

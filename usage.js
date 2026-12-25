@@ -49,7 +49,7 @@ export async function accountInfo(s, details = false, showPlan = true) {
   }
 }
 
-export function createMonitor(slots, store, notify) {
+export function createMonitor(slots, store, notify, label = (name) => name) {
   let monitoring
   async function scan() {
     const preferences = { recovery: false, ...store.read('usage-alerts') }
@@ -82,7 +82,7 @@ export function createMonitor(slots, store, notify) {
           const times = events
             .filter((e) => e.low)
             .map((e) => (e.label || e.key) + ' resets ' + (e.when || 'unknown'))
-          return [strong(name) + '   ' + brief, ...times].join('\n')
+          return [strong(label(name)) + '   ' + brief, ...times].join('\n')
         }),
       ].join('\n\n')
       const result = await notify(

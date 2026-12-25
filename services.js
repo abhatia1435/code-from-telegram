@@ -110,6 +110,28 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
     check,
     plan: () => plan,
     usage: async () => (profile && !changing ? limits(await call('account/rateLimits/read')) : []),
+    async capacity() {
+      if (!profile || changing) return 'Capacity unavailable'
+      const data = await call('account/rateLimits/read')
+      const bucket = data.rateLimitsByLimitId?.codex ?? data.rateLimits
+      return (
+        ['primary', 'secondary']
+          .flatMap((key) => {
+            const w = bucket?.[key]
+            if (!Number.isFinite(w?.usedPercent)) return []
+            const label =
+              w.windowDurationMins === 300
+                ? '5-hour'
+                : w.windowDurationMins === 10080
+                  ? 'Weekly'
+                  : w.windowDurationMins
+                    ? w.windowDurationMins + '-minute'
+                    : key
+            return [label + ' • ' + Math.max(0, Math.min(100, 100 - w.usedPercent)) + '% remaining']
+          })
+          .join('\n') || 'Capacity unavailable'
+      )
+    },
     get model() {
       return model
     },

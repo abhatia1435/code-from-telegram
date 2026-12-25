@@ -6,7 +6,19 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { sessions, bridge } from './bridge.js'
 import { accounts } from './accounts.js'
-import { workflow } from './providers.js'
+import { workflow, executable } from './providers.js'
+
+test('OpenCode falls back to PATH in a clean check environment', () => {
+  const env = { ...process.env }
+  try {
+    delete process.env.OPENCODE_BIN
+    delete process.env.APPDATA
+    assert.equal(executable(), 'opencode')
+  } finally {
+    for (const name of ['OPENCODE_BIN', 'APPDATA'])
+      if (env[name] !== undefined) process.env[name] = env[name]
+  }
+})
 
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-test-'))
@@ -133,14 +145,14 @@ test('review gets only bounded task material, no developer credentials or inheri
   const agents = {
     codex: {
       run: async (a) => {
-        a.changed(file)
-        return 'fixed'
+        a.onEvent({ type: 'file-change', path: file })
+        return { text: 'fixed', threadId: 'dev', tokens: null }
       },
     },
     opencode: {
       run: async (a) => {
         captured = a
-        return 'looks good'
+        return { text: 'looks good', threadId: 'review', tokens: null }
       },
     },
   }
@@ -161,7 +173,7 @@ test('review gets only bounded task material, no developer credentials or inheri
 test('solo, questions and canceled turns never start a reviewer', async () => {
   let reviews = 0
   const c = new AbortController()
-  const agents = { codex: { run: async (a) => a.prompt }, opencode: { run: async () => reviews++ } }
+  const agents = { codex: { run: async (a) => ({ text: a.prompt, threadId: 'dev', tokens: null }) }, opencode: { run: async () => reviews++ } }
   const turn = { provider: 'codex', prompt: 'complete', signal: c.signal }
   await workflow(turn, agents)
   await workflow(

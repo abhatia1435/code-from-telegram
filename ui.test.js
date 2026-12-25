@@ -1,8 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { render, panel, splitChoices } from './ui.js'
-import { telegram, callbackMessage } from './telegram.js'
+import { telegram, callbackMessage, taskFooter } from './telegram.js'
 import { bridge, sessions } from './bridge.js'
+import { checkLog } from './checks.js'
+
+test('long Node results lead with test counts and collapse verbose output in one message', () => {
+  const log = checkLog(
+    'ok\n'.repeat(180) + 'ℹ tests 120\nℹ pass 118\nℹ fail 0\nℹ skipped 2\nℹ duration_ms 230',
+  )
+  const [page] = render(log)
+  assert.match(page.text, /^118 passed · 0 failed · 2 skipped/)
+  assert.ok(page.entities.some((e) => e.type === 'expandable_blockquote'))
+  assert.equal(render(log).length, 1)
+})
 
 test('native formatting keeps literal HTML, Unicode and long code intact', () => {
   const code = '🙂'.repeat(4200)
@@ -77,6 +88,76 @@ test('progress exposes only activity labels and keeps choice buttons', async () 
   for (const k of ['reasoning', 'command_execution', 'command_done', 'agent_message']) view.update(k)
   await view.finish('Done', [[{ text: 'ok', callback_data: '/menu' }]])
   assert.equal(calls.at(-1).entities[0].type, 'expandable_blockquote')
-  assert.match(calls.at(-1).text, /Command completed\nWriting a reply\n\nDone/)
+  assert.match(calls.at(-1).text, /Thinking\nWriting a reply\n\nDone/)
+  assert.doesNotMatch(calls.at(-1).text, /Running a command|Command completed/)
   assert.equal(calls.at(-1).reply_markup.inline_keyboard[0][0].text, 'ok')
+})
+
+test('quoted progress keeps only four short public updates and ignores tool payloads', async () => {
+  const calls = []
+  const view = telegram(async (_, p) => {
+    calls.push(p)
+    return { message_id: 1 }
+  }).progress({ chat: { id: 1 } }, 1)
+  for (let i = 0; i < 6; i++) view.update('commentary', 'Update ' + i + '\n' + 'x'.repeat(200))
+  for (const kind of ['command_execution', 'command_done', 'command_failed', 'file_change', 'files_done', 'mcp_tool_call'])
+    view.update(kind, 'Tool payload')
+  await view.finish('Done')
+  const page = calls.at(-1)
+  const quote = page.entities.find(e => e.type === 'expandable_blockquote')
+  const rows = page.text.slice(quote.offset, quote.offset + quote.length).split('\n')
+  assert.equal(rows.length, 4)
+  assert.ok(rows.every(row => row.length <= 180))
+  assert.match(rows[0], /^Update 2 /)
+  assert.match(rows[3], /^Update 5 /)
+  assert.doesNotMatch(page.text, /Tool payload|Update 0|Update 1/)
+})
+
+test('task footer formats elapsed time and measured tokens', () => {
+  assert.equal(taskFooter(134000, 922900), '2m 14s • 922.9K tokens')
+  assert.equal(taskFooter(999, 0), '0s • 0 tokens')
+  assert.equal(taskFooter(1000), '1s • tokens unavailable')
+})
+
+test('long tasks refresh capacity and put the footer on every reply page', async (t) => {
+  let now = 0, reads = 0
+  t.mock.method(Date, 'now', () => now)
+  const calls = []
+  const view = telegram(async (_, p) => {
+    calls.push(p)
+    return { message_id: 1 }
+  }).progress({ chat: { id: 1 } }, 1, false, 'demo')
+  view.usage(900000)
+  view.usage(22900)
+  view.capacity(async () => {
+    reads++
+    return '5-hour • 70% remaining\nWeekly • 77% remaining'
+  })
+  now = 300000
+  await view.finish('x'.repeat(4000))
+  assert.equal(reads, 1)
+  for (const p of calls.slice(1)) {
+    assert.match(p.text, /5m 0s • 922.9K tokens\n\n5-hour • 70% remaining\nWeekly • 77% remaining$/)
+    assert.ok(p.text.length <= 4096)
+  }
+  assert.equal(calls.length, 3)
+})
+
+test('short tasks skip capacity; failed capacity reads preserve the answer', async (t) => {
+  let now = 0, reads = 0
+  t.mock.method(Date, 'now', () => now)
+  const calls = []
+  const tg = telegram(async (_, p) => { calls.push(p); return { message_id: 1 } })
+  const read = async () => { reads++; throw Error('offline') }
+  const short = tg.progress({ chat: { id: 1 } }, 1)
+  short.capacity(read)
+  now = 299999
+  await short.finish('Done')
+  assert.equal(reads, 0)
+  const long = tg.progress({ chat: { id: 1 } }, 1)
+  long.capacity(read)
+  now += 300000
+  await long.finish('Still done')
+  assert.equal(reads, 1)
+  assert.match(calls.at(-1).text, /Still done[\s\S]*Capacity unavailable$/)
 })

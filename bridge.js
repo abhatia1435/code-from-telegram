@@ -1,40 +1,17 @@
 import { permissions, bounded } from './permissions.js'
+import { projectChecks } from './checks.js'
+import { releaseMenu } from './release.js'
 import { access } from './ui.js'
-import { randomBytes } from 'node:crypto'
-import { btn, back, panel, splitChoices, strong } from './ui.js'
-const nonce = () => randomBytes(8).toString('hex')
-import { identify, upgrade, route } from './sessions.js'
-import { DatabaseSync } from 'node:sqlite'
+import { teamMenu, settings, assigned, projectOf, planning } from './team.js'
+import { memoryCommand, showPlan } from './planning.js'
+import { groups } from './groups.js'
+import { projectCommand, createSession, changeSummary } from './projects.js'
+import { btn, back, panel, morePanel, strong } from './ui.js'
+import { identify, route, providerLabel, nativeProvider } from './sessions.js'
+import { taskQueue, budget } from './task-queue.js'
+export { InputError } from './errors.js'
+export { sessions } from './storage.js'
 import { manage, commands, help, title } from './commands.js'
-
-export class InputError extends Error {}
-export function sessions(path) {
-  const db = new DatabaseSync(path)
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS rooms (room TEXT PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS history(room TEXT,n INTEGER,body TEXT)',
-  )
-  upgrade(db)
-  const get = db.prepare('SELECT state FROM rooms WHERE room=?')
-  const put = db.prepare('INSERT OR REPLACE INTO rooms VALUES (?,?)')
-  return {
-    read: (room) => JSON.parse(get.get(room)?.state ?? '{"active":0,"list":[]}'),
-    write: (room, state) => {
-      state.list?.forEach(identify)
-      return put.run(room, JSON.stringify(state))
-    },
-    log: (room, n, text) =>
-      db.prepare('INSERT INTO history VALUES (?,?,?)').run(room, n, text.toLowerCase()),
-    search: (room, q) =>
-      new Set(
-        db
-          .prepare('SELECT DISTINCT n FROM history WHERE room=? AND instr(body,?)>0')
-          .all(room, q)
-          .map((x) => x.n),
-      ),
-    erase: (room, n) => db.prepare('DELETE FROM history WHERE room=? AND n=?').run(room, n),
-    close: () => db.close(),
-  }
-}
 
 const content = (m) => m?.text || m?.caption || ''
 function media(m) {
@@ -54,121 +31,22 @@ function media(m) {
 }
 
 export function bridge({ owner, group, me, store, run, send, mode, svc, progress, download }) {
-  let linked = group || store.read('binding').id
+  const links = groups(store, group)
   const mention = new RegExp('(^|\\s)@' + me.username + '\\b', 'ig')
-  const jobs = store.read('jobs').queue || []
-  const persist = () => store.write('jobs', { queue: jobs })
   const gate = permissions(mode, btn, back, access)
+  const checks = projectChecks(mode)
+  const release = releaseMenu(mode)
   const locks = new Set()
-  let current,
-    paused = jobs.length > 0
   const profile = () => (svc ? svc.namespace?.() || svc.profile() : 'test')
-  const belongs = (job) =>
-    job.profile === profile() && (job.direct || job.message.chat.id === linked)
-  const local = (room) => jobs.filter((j) => j.room === room)
-  async function pump() {
-    if (current || paused || !jobs.length) return
-    const job = jobs[0]
-    if (!belongs(job)) {
-      paused = true
-      return
-    }
-    const { room, n, message } = job
-    const controller = new AbortController()
-    current = { ...job, controller, token: nonce() }
-    const state = store.read(room)
-    const session = state.list[n - 1]
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1800000)])
-    let display
-    try {
-      if (!session || job.started || (job.uid && job.uid !== session.uid)) {
-        paused = true
-        return
-      }
-      job.started = true
-      persist()
-      display = progress?.(message, n, job.compact, session.name, '/stop ' + current.token)
-      let answer, buttons
-      try {
-        identify(session)
-        const target = route(session, svc)
-        const login = svc?.select?.(target.account) || svc
-        if (
-          svc?.available &&
-          (target.provider === 'codex' || target.workflow === 'reviewed') &&
-          !svc.available(target.account)
-        )
-          throw new InputError('The selected Codex login is unavailable. Open /accounts.')
-        if (job.key && job.key !== target.key)
-          throw new InputError('Provider changed. Select the original provider and resend.')
-        const transfer =
-          session.lastKey && session.lastKey !== target.key ? session.handoff : undefined
-        answer = await run({
-          ...job,
-          signal,
-          ...target,
-          workflow: job.flow || target.workflow,
-          model: target.provider === 'opencode' ? target.openModel : session.model || login?.model,
-          codexModel: session.model || login?.model,
-          openModel: svc?.openModel,
-          effort: target.provider === 'codex' ? session.effort : undefined,
-          home: login?.home(),
-          progress: display?.update,
-          context: {
-            ...job.context,
-            desktop: session.snapshot,
-            ...(transfer ? { previousTurn: transfer } : {}),
-          },
-          save(id) {
-            session.threads[target.key] = id
-            if (target.key === 'codex:main') session.id = id
-            store.write(room, state)
-          },
-        })
-        if (!controller.signal.aborted) {
-          const parsed = splitChoices(answer)
-          answer = parsed.text
-          delete session.choice
-          if (parsed.options) {
-            const token = nonce()
-            session.choice = { token, options: parsed.options, expires: Date.now() + 1800000 }
-            buttons = parsed.options.map((label, i) => [btn(label, '/pick ' + token + '.' + i)])
-          }
-          if (!job.compact) {
-            session.lastKey = target.key
-            session.handoff = { request: job.request.slice(0, 2000), answer: answer.slice(0, 4000) }
-          }
-          delete session.snapshot
-          store.write(room, state)
-          store.log(room, n, job.request + '\n' + answer)
-        }
-      } catch (error) {
-        answer =
-          error instanceof InputError
-            ? error.message
-            : 'Task failed or timed out. Check /usage and /health before retrying. Changes may be partial.'
-      }
-      if (controller.signal.aborted) await display?.stop()
-      else if (display) await display.finish(answer, buttons)
-      else await send(message, answer, buttons)
-    } catch {
-      console.error('Task or delivery failed.')
-    } finally {
-      if (!paused) {
-        jobs.shift()
-        persist()
-      }
-      current = null
-      void (svc?.monitor?.() || svc?.check?.())?.catch(() => {})
-      if (!paused) void pump()
-    }
-  }
-  function clear(match) {
-    for (let i = jobs.length - 1; i >= 0; i--)
-      if (!(i === 0 && current) && match(jobs[i])) jobs.splice(i, 1)
-    if (!jobs.length) paused = false
-    persist()
-  }
+  const queue = taskQueue({
+    store,
+    run,
+    send,
+    svc,
+    progress,
+    belongs: (job) =>
+      job.profile === profile() && (job.direct || links.ids.has(job.message.chat.id)),
+  })
   async function handle(m) {
     const direct = m.chat.type === 'private'
     if (m.from?.id !== owner || m.sender_chat || m.from.is_bot || (direct && m.chat.id !== owner))
@@ -179,26 +57,13 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     if (command?.[2] && command[2].toLowerCase() !== me.username.toLowerCase()) return
     let cmd = command?.[1]?.toLowerCase()
     let arg = command?.[3]?.trim() || ''
+    if (cmd === 'projects') cmd = 'project'
+    if (direct && cmd !== 'release') release.cancel()
+    if (cmd === 'topic') {
+      if (!m.is_topic_message || direct || !links.ids.has(m.chat.id)) return
+      cmd = 'project'
+    }
     const stripped = text.replace(mention, '$1').trim()
-    if (direct && cmd === 'disconnect' && !group) {
-      if (current && !current.direct) current.controller.abort()
-      clear((j) => !j.direct)
-      linked = undefined
-      store.write('binding', {})
-      return reply('Group disconnected. Sessions remain saved.')
-    }
-    if (cmd === 'connect' && ['group', 'supergroup'].includes(m.chat.type)) {
-      if (linked && linked !== m.chat.id) return reply('Another group is already linked.')
-      linked = m.chat.id
-      store.write('binding', { id: linked })
-      return reply('Group connected. Only the owner can send requests.')
-    }
-    if (
-      !direct &&
-      (m.chat.id !== linked ||
-        (!command && stripped === text && m.reply_to_message?.from?.id !== me.id))
-    )
-      return
     // Long polling can return hours-old requests after the host wakes up.
     if (
       !m.callback &&
@@ -206,7 +71,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       Date.now() / 1000 - m.date > 1800 &&
       !['menu', 'help', 'status', 'health', 'sessions', 'usage', 'start'].includes(cmd)
     ) {
-      if (direct || linked === m.chat.id) {
+      if (
+        direct ||
+        (links.ids.has(m.chat.id) &&
+          (command || stripped !== text || m.reply_to_message?.from?.id === me.id))
+      ) {
         store.write('held/' + m.chat.id + '/' + m.message_id, {
           messageId: m.message_id,
           date: m.date,
@@ -215,18 +84,30 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           'I was offline when this arrived. Please resend it if you still want me to act. Nothing was run.',
         )
       }
+      return
     }
+    if (direct && ['groups', 'allowgroup', 'disconnect'].includes(cmd))
+      return links.manage(cmd, arg, reply, queue)
+    if (cmd === 'connect' && ['group', 'supergroup'].includes(m.chat.type))
+      return links.connect(m.chat, reply)
+    if (
+      !direct &&
+      (!links.ids.has(m.chat.id) ||
+        (!command && stripped === text && m.reply_to_message?.from?.id !== me.id))
+    )
+      return
     if (cmd === 'help' && !svc?.onboarding) return reply(help, [back])
     if (cmd === 'health')
       return reply(
         '**Host health**\n\n' +
           (await svc.health()) +
           '\nJobs   ' +
-          jobs.length +
-          (paused ? ' (paused)' : ''),
+          queue.jobs.length +
+          (queue.paused ? ' (paused)' : ''),
         [[btn('Refresh', '/health')], back],
       )
     if (direct && !['grant', 'access'].includes(cmd)) gate.cancel()
+    if (direct && cmd !== 'checks') checks.cancel()
     if (cmd === 'balance') cmd = 'accounts'
     if (cmd === 'tune') cmd = 'alerts'
     if (
@@ -256,13 +137,18 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     if (cmd === 'addaccount' || (cmd === 'logout' && arg)) {
       if (!direct) return reply('Manage accounts in private chat.')
-      if (current || jobs.length || locks.size || svc.busy())
+      if (
+        queue.current ||
+        (queue.jobs.length && !(queue.paused && cmd === 'addaccount')) ||
+        locks.size ||
+        svc.busy?.()
+      )
         return reply('Wait for queued work or login to finish.')
       return cmd === 'addaccount' ? svc.add(arg, reply) : svc.logout(arg, reply)
     }
     if (cmd === 'login' || cmd === 'logout') {
       if (!direct) return reply('Use this in a private message.')
-      if (svc?.busy?.() || current || locks.size || (jobs.length && !paused))
+      if (svc.busy?.() || queue.current || locks.size || (queue.jobs.length && !queue.paused))
         return reply('Wait for queued work to finish.')
       if (cmd === 'login' && arg && !['browser', 'device'].includes(arg))
         return reply('Use /login browser on the bot PC or /login device for a device code.')
@@ -271,23 +157,48 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     if (svc?.busy()) return reply('Sign-in change in progress.')
     if (cmd === 'agents') cmd = 'provider'
-    if (cmd === 'provider' && !['codex', 'opencode', 'claude', 'gemini'].includes(arg))
+    const alias =
+      cmd === 'provider' && ['claude-open', 'gemini-open'].includes(arg)
+        ? arg.split('-')[0]
+        : undefined
+    if (cmd === 'provider' && !alias && !['codex', 'opencode', 'claude', 'gemini'].includes(arg))
       return reply(
-        '**Choose an agent**\n\nCodex uses your selected account. OpenCode, Claude and Gemini use the host OpenCode login for text and inspection. Provider charges may apply. Switching shares a short excerpt of the last turn.',
+        '**Choose an agent**\n\nUse Codex for edits and attachments. Other agents can inspect code. Switching shares a short excerpt of the last turn. Provider charges may apply.',
         [
           [btn('Codex', '/provider codex'), btn('OpenCode', '/provider opencode')],
-          [btn('Claude', '/provider claude'), btn('Gemini', '/provider gemini')],
+          ...['claude', 'gemini'].map((p) => [
+            btn(
+              svc?.native?.[p]
+                ? providerLabel(p, svc)
+                : (p === 'claude' ? 'Claude' : 'Gemini') +
+                    (svc?.modelsByAgent?.[p] ? ' via OpenCode' : ' · setup'),
+              '/provider ' + p,
+            ),
+          ]),
+          ...['claude', 'gemini']
+            .filter((p) => svc?.native?.[p] && svc?.modelsByAgent?.[p])
+            .map((p) => [
+              btn(
+                (p === 'claude' ? 'Claude' : 'Gemini') + ' via OpenCode',
+                '/provider ' + p + '-open',
+              ),
+            ]),
           back,
         ],
       )
     if (
       cmd === 'provider' &&
       arg !== 'codex' &&
-      !(arg === 'opencode' ? svc?.openModel : svc?.modelsByAgent?.[arg])
+      !svc?.native?.[arg] &&
+      !(arg === 'opencode' ? svc?.openModel : svc?.modelsByAgent?.[alias || arg])
     )
       return reply(
-        'Set ' +
-          (arg === 'opencode' ? 'OPENCODE_MODEL' : arg.toUpperCase() + '_OPENCODE_MODEL') +
+        (arg === 'opencode' || alias
+          ? 'Set '
+          : 'Install and sign in to ' + providerLabel(arg, svc) + ' on the host, or set ') +
+          (arg === 'opencode'
+            ? 'OPENCODE_MODEL'
+            : (alias || arg).toUpperCase() + '_OPENCODE_MODEL') +
           ' to an authorized provider/model on the host. No agent was changed.',
         [back],
       )
@@ -296,6 +207,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       (svc?.namespace &&
         !svc.profile() &&
         !Object.values(svc.modelsByAgent || { open: svc.openModel }).some(Boolean) &&
+        !Object.keys(svc.native || {}).length &&
         !svc.anyLogin())
     ) {
       if (direct && svc?.onboarding) {
@@ -315,9 +227,116 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     m.sessionTag = () => state.list[state.active - 1]?.uid?.slice(0, 12) || 'none'
     if (m.callback && m.expectedSession !== undefined && m.expectedSession !== m.sessionTag())
       return reply('This button belongs to another chat. Open /menu for the current one.', [back])
-    const pending = local(room)
-    const project = 'default'
+    if (cmd === 'topics') {
+      if (!direct) return reply('Open /topics in private chat.')
+      const rows = [...links.ids].flatMap((id) =>
+        store.topics(profile(), id).map((row) => ({ ...row, group: id })),
+      )
+      return reply(
+        '**Topic projects**\n\n' +
+          (rows
+            ?.map((t) => 'Topic ' + t.id + '   ' + strong(t.project) + '   (' + t.group + ')')
+            .join('\n') || 'Send /topic in a linked group topic to choose its project.'),
+        [back],
+      )
+    }
+    if (cmd === 'diff' && !direct) return reply('Open /diff in a private worktree chat.')
+    if (cmd === 'changes' || cmd === 'diff')
+      return reply(await changeSummary(session, cmd === 'diff'), [
+        ...(direct && session?.baseCommit && cmd === 'changes'
+          ? [[btn('Preview diff', '/diff')]]
+          : []),
+        back,
+      ])
+    if (cmd === 'history') {
+      const rows = session?.runs || []
+      return reply(
+        '**Recent tasks**\n\n' +
+          (rows.length
+            ? rows
+                .map(
+                  (r) =>
+                    new Date(r.started).toISOString().slice(5, 16).replace('T', ' ') +
+                    ' UTC\n' +
+                    r.outcome +
+                    ' · ' +
+                    r.provider +
+                    ' · ' +
+                    r.workflow +
+                    ' · ' +
+                    Math.ceil(r.duration / 1000) +
+                    's' +
+                    (r.tokens == null ? '' : ' · ' + r.tokens + ' tokens'),
+                )
+                .join('\n\n')
+            : 'No tasks recorded for this session yet.'),
+        [back],
+      )
+    }
+    const pending = queue.local(room, state.active)
+    const project = projectOf(session, state)
+    if (cmd === 'budget') {
+      if (!direct) return reply('Manage project budgets in private chat.')
+      const account = budget(store, profile(), project)
+      if (arg) {
+        if (arg !== 'off' && !/^[1-9]\d{0,11}$/.test(arg))
+          return reply('Use /budget 100000 or /budget off.')
+        account.set(arg === 'off' ? 0 : Number(arg))
+      }
+      const { limit, used } = budget(store, profile(), project)
+      return reply(
+        '**Daily budget · ' +
+          project +
+          '**\n\n' +
+          used +
+          ' reported tokens used\n' +
+          (limit ? 'Limit ' + limit + ' tokens' : 'No limit') +
+          '\nResets at midnight UTC. Tasks already running can exceed the limit. Unreported usage is excluded.\n\n/budget 100000 · /budget off',
+        [back],
+      )
+    }
+    const configuredTeam = settings(store, profile(), project)
     const view = state.views?.[project]
+    if (cmd === 'release') {
+      if (!direct) return reply('Prepare releases in private chat.')
+      if (locks.has(room) || queue.jobs.length || session?.plan || svc.busy?.())
+        return reply('Finish pending work before preparing a release.', [back])
+      locks.add(room)
+      try {
+        return await release.open({
+          session,
+          room,
+          project,
+          view,
+          reply,
+          arg,
+          callback: m.callback,
+          svc,
+          store,
+        })
+      } finally {
+        locks.delete(room)
+      }
+    }
+    if (cmd === 'checks')
+      return checks.open({
+        store,
+        team: configuredTeam,
+        session,
+        direct,
+        arg,
+        reply,
+        room,
+        view:
+          view ||
+          (configuredTeam.revision || session?.workflow === 'reviewed' ? 'advanced' : 'simple'),
+        queue,
+        svc,
+        message: m,
+        profile: profile(),
+        n: state.active,
+        busy: locks.size > 0,
+      })
     if (cmd === 'grant')
       return gate.decide({
         arg,
@@ -337,12 +356,15 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         busy: pending.length || locks.has(room),
         save: () => store.write(room, state),
         callback: m.callback,
-        inspect: session?.provider === 'opencode',
+        inspect:
+          ((view !== 'simple' && configuredTeam.roles.developer?.provider) ||
+            session?.provider ||
+            'codex') !== 'codex',
       })
     if (cmd === 'mode') {
       if (!['simple', 'advanced'].includes(arg))
         return reply(
-          'Choose a mode for this chat. Simple sends normal messages directly to your agent. Advanced restores saved workflows.',
+          'Choose a mode for this project in this chat. Simple sends normal messages directly to your agent. Advanced restores saved workflows.',
           [[btn('Simple', '/mode simple'), btn('Advanced', '/mode advanced')], back],
         )
       if (pending.length || locks.has(room) || session?.plan)
@@ -359,7 +381,139 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           : '**Quick guide**\n\n/new · /sessions · /use 2\n/provider · /model · /effort\n/accounts · /usage · /access\n/stop · /download · /setup\n\nSend text, a photo or a document. Use /mode to change how tasks run.',
         [[btn('All commands', '/help all')], back],
       )
-
+    const team =
+      view === 'simple' && !session?.plan
+        ? { roles: {}, revision: configuredTeam.revision, flow: 'solo' }
+        : configuredTeam
+    const memoryKey = 'notes/' + room + '/' + project
+    if (cmd === 'team' || cmd === 'cfg' || cmd === 'brief') {
+      if (!direct) return reply('Configure the project team in private chat.')
+      if (locks.has(room)) return reply('Settings are being updated.')
+      locks.add(room)
+      try {
+        return await teamMenu({
+          cmd,
+          arg,
+          store,
+          profile: profile(),
+          project,
+          svc,
+          reply,
+          callback: m.callback,
+          account: session?.account,
+        })
+      } finally {
+        locks.delete(room)
+      }
+    }
+    if (['remember', 'forget', 'memory'].includes(cmd))
+      return memoryCommand({ store, key: memoryKey, cmd, arg, reply, project })
+    const plan = cmd === 'draft' ? session?.findings : session?.plan
+    let action, feedback
+    if (cmd === 'proposal')
+      return plan
+        ? reply(...showPlan(plan))
+        : reply('No pending plan. Use /plan followed by a task.')
+    if (cmd === 'draft') {
+      if (
+        !m.callback ||
+        !plan ||
+        plan.token !== arg ||
+        plan.expires <= Date.now() ||
+        session.plan ||
+        plan.source.team.revision !== team.revision
+      )
+        return reply('These findings are no longer current. Run /research again.')
+      action = 'revise'
+    }
+    if (['approve', 'revise', 'reject'].includes(cmd)) {
+      const [token, ...rest] = arg.split(/\s+/)
+      if (
+        !plan ||
+        plan.token !== token ||
+        plan.uid !== session.uid ||
+        plan.project !== project ||
+        plan.workspace !== session.workspace
+      )
+        return reply('Plan unavailable. Open /proposal in the original session.')
+      if (pending.length || locks.has(room)) return reply('Wait for the current task to finish.')
+      if (cmd === 'reject') {
+        delete session.plan
+        store.saveSession(room, state.active, session)
+        return reply('Plan cancelled. No development started.', [back])
+      }
+      if (cmd === 'approve') {
+        if (
+          !m.callback ||
+          plan.expires <= Date.now() ||
+          plan.source.team.revision !== team.revision ||
+          JSON.stringify(plan.source.notes) !== JSON.stringify(store.read(memoryKey).notes || [])
+        )
+          return reply(
+            'Open /proposal. If the plan expired or settings or notes changed, revise before approving.',
+          )
+        action = 'approve'
+      } else {
+        feedback = rest.join(' ')
+        if (!feedback) {
+          store.write('revision/' + room, { uid: session.uid, token, expires: Date.now() + 300000 })
+          return reply(
+            'Send your revision instructions within five minutes. Use /proposal to go back.',
+          )
+        }
+        action = 'revise'
+      }
+    }
+    if (!cmd && plan && stripped) {
+      const revision = store.read('revision/' + room)
+      if (
+        revision.token === plan.token &&
+        revision.uid === session.uid &&
+        revision.expires > Date.now()
+      ) {
+        action = 'revise'
+        feedback = stripped
+        store.write('revision/' + room, {})
+      }
+    }
+    if (action) cmd = 'ask'
+    if (
+      plan &&
+      ['provider', 'account', 'model', 'workflow', 'effort', 'compact', 'fresh'].includes(cmd)
+    )
+      return reply('Resolve the pending plan in /proposal first.')
+    if (cmd === 'fresh') {
+      const current = session && route(assigned(session, team), svc)
+      if (!current || current.provider === 'codex')
+        return reply('Select an inspection agent first.')
+      if (pending.length || locks.has(room)) return reply('Wait for this task to finish.')
+      if (arg !== 'confirm')
+        return reply(
+          'Start a fresh ' +
+            providerLabel(current.provider, svc) +
+            ' thread? The previous thread stays on its host. The next request includes the last turn when available.',
+          [[btn('Start fresh', '/fresh confirm')], back],
+        )
+      delete session.threads?.[current.key]
+      delete session.choice
+      session.lastKey = 'handoff'
+      store.write(room, state)
+      return reply('Ready for a fresh ' + providerLabel(current.provider, svc) + ' thread.', [back])
+    }
+    if (team.roles.developer && ['provider', 'model', 'effort'].includes(cmd))
+      return reply(
+        'The project developer is set in /team ' +
+          project +
+          '. Choose Use default there to restore session controls.',
+      )
+    if (view !== 'simple' && team.flow && cmd === 'workflow')
+      return reply(
+        'The project workflow is ' +
+          team.flow +
+          '. Change it in /team ' +
+          project +
+          ' or select Session there.',
+      )
     if (cmd === 'inspect') return svc.inspect(arg, reply)
     if (cmd === 'accounts' || cmd === 'account' || cmd === 'provider' || cmd === 'workflow') {
       if (cmd === 'accounts' && !svc?.dashboard) return reply('Accounts unavailable.')
@@ -370,8 +524,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       if (cmd === 'provider' && !session) {
         if (arg === 'codex' && svc?.available && !svc.available(state.account || 'main'))
           return reply('Connect a Codex account in private chat.', [back])
-        state.provider = arg === 'codex' ? 'codex' : 'opencode'
-        state.agent = ['claude', 'gemini'].includes(arg) ? arg : undefined
+        state.provider = arg === 'codex' || svc?.native?.[arg] ? arg : 'opencode'
+        state.agent = alias || (nativeProvider(arg) && !svc?.native?.[arg] ? arg : undefined)
         store.write(room, state)
         return reply('New conversations here will use ' + arg + '.', [
           [btn('New chat', '/new')],
@@ -386,7 +540,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         delete state.model
         delete state.effort
         store.write(room, state)
-        return reply('New conversations here will use ' + arg + '.', [
+        return reply('New conversations here will use ' + (svc.accountLabel?.(arg) || arg) + '.', [
           [btn('New chat', '/new')],
           back,
         ])
@@ -412,16 +566,21 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           return reply('Finish the pending desktop import with Codex first.', [back])
         if (arg === 'codex' && svc?.available && !svc.available(session.account || 'main'))
           return reply('Connect a Codex account in private chat.', [back])
-        session.provider = arg === 'codex' ? 'codex' : 'opencode'
-        session.agent = ['claude', 'gemini'].includes(arg) ? arg : undefined
+        session.provider = arg === 'codex' || svc?.native?.[arg] ? arg : 'opencode'
+        session.agent = alias || (nativeProvider(arg) && !svc?.native?.[arg] ? arg : undefined)
       }
       if (cmd === 'workflow') {
         if (!['solo', 'reviewed'].includes(arg))
           return reply(
-            '**Workflow**\n\nSolo uses one agent. Reviewed shares requests, answers and available source excerpts with the other provider for a second opinion. Provider charges may apply.',
+            '**Workflow**\n\nSolo uses one agent. Reviewed shares the request, answer and available source excerpts with the reviewers in /team. Provider charges may apply.',
             [[btn('Solo', '/workflow solo'), btn('Reviewed', '/workflow reviewed')], back],
           )
-        if (arg === 'reviewed' && !svc.openModel)
+        if (
+          arg === 'reviewed' &&
+          (session.provider || 'codex') === 'codex' &&
+          !svc.openModel &&
+          !team.roles.reviewer
+        )
           return reply('Set OPENCODE_MODEL on the host first.', [back])
         session.workflow = arg
         state.views = { ...state.views, [project]: 'advanced' }
@@ -438,10 +597,12 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         return reply('Use /download filename for a file in the outbox, up to 12 MiB.')
       }
     }
-    if (cmd === 'usage' && (session || state).provider === 'opencode')
+    if (cmd === 'usage' && (assigned(session || state, team).provider || 'codex') !== 'codex')
       return reply(
-        '**OpenCode**\n' +
-          route(session || state, svc).openModel +
+        '**' +
+          providerLabel(assigned(session || state, team).provider, svc) +
+          '**\n' +
+          (team.roles.developer?.model || route(session || state, svc).selectedModel) +
           '\nQuota information is managed by its provider.',
         [back],
       )
@@ -465,8 +626,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         arg = stripped
       }
     }
+    if (cmd === 'tools') return reply(...morePanel({ state, direct, svc }))
     if (['start', 'menu', 'status'].includes(cmd))
-      return reply(...panel({ state, svc, mode, direct, paused, busy: pending.length }))
+      return reply(
+        ...panel({ state, svc, mode, direct, team, taskStatus: queue.status(room, state.active) }),
+      )
     if (cmd === 'keep') {
       if (!pending.length) {
         delete state.pending
@@ -515,36 +679,36 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         Date.now() > choice.expires ||
         pending.length ||
         locks.has(room) ||
-        paused ||
-        jobs.length >= 20
+        queue.paused ||
+        queue.jobs.length >= 20
       )
         return reply('This choice is no longer available. Check the current conversation.', [back])
       cmd = 'ask'
       arg = 'I chose option ' + (Number(index) + 1) + ': ' + choice.options[index]
     }
     if (cmd === 'stop' || cmd === 'cancel') {
-      if (current?.room !== room || (arg && arg !== current.token))
-        return reply('Nothing running here.')
-      current.controller.abort()
+      if (!queue.stop(room, state.active, arg)) return reply('Nothing running here.')
       return reply('Stop requested. Check for partial changes. Pending requests will continue.')
     }
     if (cmd === 'queue') {
       if (arg === 'clear') {
-        clear((j) => j.room === room || (direct && paused && j.profile === profile()))
+        queue.clear(
+          (j) =>
+            (j.room === room && j.n === state.active) ||
+            (direct && queue.paused && j.profile === profile()),
+        )
         return reply('Waiting requests cleared.', [back])
       }
-      if (arg === 'resume' && paused && direct) {
-        if (!jobs.every(belongs))
-          return reply('Sign in with the original account or reconnect the group.')
-        if (jobs[0]?.started) jobs.shift()
-        paused = false
-        persist()
-        void pump()
+      if (arg === 'resume' && queue.paused && direct) {
+        if (!queue.resume())
+          return reply(
+            'Check /accounts and reconnect missing logins or the original group. Waiting tasks are still saved.',
+          )
         return reply('Resumed. Interrupted work was skipped to avoid duplicate changes.')
       }
       return reply(
         '**Task queue**\n\n' +
-          (paused
+          (queue.paused
             ? 'Paused after restart. DM /queue resume to skip interrupted work and run waiting jobs.\n'
             : '') +
           (pending
@@ -558,12 +722,30 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
             .join('\n\n') || 'The queue is empty.'),
         [
           ...(pending.some((j) => !j.started) ? [[btn('Clear waiting', '/queue clear')]] : []),
-          ...(paused && direct ? [[btn('Resume queue', '/queue resume')]] : []),
+          ...(queue.paused && direct ? [[btn('Resume queue', '/queue resume')]] : []),
           back,
         ],
       )
     }
     if (locks.has(room)) return reply('Busy updating session settings.')
+    if (cmd === 'project' || cmd === 'worktree') {
+      locks.add(room)
+      try {
+        return await projectCommand({
+          cmd,
+          arg,
+          state,
+          room,
+          store,
+          svc,
+          reply,
+          direct,
+          busy: queue.jobs.length > 0,
+        })
+      } finally {
+        locks.delete(room)
+      }
+    }
     if (commands.has(cmd)) {
       locks.add(room)
       try {
@@ -577,37 +759,40 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           svc,
           direct,
           mode,
-          blocked: pending.length > 0,
+          blocked: (n) => queue.local(room, n).length > 0,
+          taskStatus: (n) => queue.status(room, n),
         })
       } finally {
         locks.delete(room)
       }
     }
+    const override = ['plan', 'research', 'discovery', 'auto'].includes(cmd) ? cmd : undefined
+    if (override) cmd = 'ask'
     const compact = cmd === 'compact'
     if (cmd && cmd !== 'ask' && !compact) return reply(help, [back])
-    if (compact && session?.provider === 'opencode')
+    if (compact && session && (assigned(session, team).provider || 'codex') !== 'codex')
       return reply('Compaction is available for Codex threads.', [back])
-    if (compact && (!session || !route(session, svc).id))
+    if (compact && (!session || !route(assigned(session, team), svc).id))
       return reply('Send a request in a session first.')
-    const request = compact ? '/compact' : cmd ? arg : stripped
+    if (plan && !action)
+      return reply('Resolve the pending plan in /proposal or open /new for another task.')
+    if (pending.some((j) => j.preparing || j.approved))
+      return reply('Wait for this plan or implementation to finish.')
+    const request = action ? plan.source.request : compact ? '/compact' : cmd ? arg : stripped
     const quoted = m.quote?.text ? undefined : m.reply_to_message
-    const files = compact ? [] : [media(quoted), media(m)].filter(Boolean)
+    const files = action
+      ? plan.source.files
+      : compact
+        ? []
+        : [media(quoted), media(m)].filter(Boolean)
     if (files.some(([, ext]) => ext === 'unsupported'))
       return reply('Send text, code, CSV, PDF, DOCX, XLSX or images.')
-    if (!request && !files.length && !content(quoted) && !m.quote?.text) return reply(help)
-    if (paused) return reply('Queue paused. DM /queue for recovery.')
-    if (jobs.length >= 20) return reply('Queue full. Try later.')
+    if (!action && !request && !files.length && !content(quoted) && !m.quote?.text)
+      return reply(help)
+    if (queue.paused) return reply('Queue paused. DM /queue for recovery.')
+    if (queue.jobs.length >= 20) return reply('Queue full. Try later.')
     if (!session) {
-      state.active = state.list.push({
-        name: title(request) || 'Media',
-        account: state.account,
-        agent: state.agent,
-        provider:
-          state.provider ||
-          (!state.account && svc?.openModel && !svc.profile() ? 'opencode' : 'codex'),
-        model: state.model,
-        effort: state.effort,
-      })
+      state.active = state.list.push(createSession(state, svc, { name: title(request) || 'Media' }))
       store.write(room, state)
     }
     if (session && !pending.length) {
@@ -623,34 +808,108 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     const selected = state.list[state.active - 1]
     identify(selected)
-    if (route(selected, svc).provider === 'opencode' && !route(selected, svc).openModel)
+    selected.workspace ||= svc?.workspace
+    store.write(room, state)
+    const activeTeam = team
+    const target = route(assigned(selected, activeTeam), svc)
+    const flow = compact
+      ? 'solo'
+      : action === 'approve'
+        ? team.review
+          ? 'reviewed'
+          : 'solo'
+        : action === 'revise'
+          ? 'plan'
+          : override || target.workflow
+    const preparing = planning(flow) || flow === 'research'
+    if (preparing && pending.length) return reply('Finish queued tasks before planning.')
+    if (action === 'approve' && plan.key !== target.key)
+      return reply('The selected login changed. Revise the plan first.')
+    if (action === 'approve' && target.provider !== 'codex')
+      return reply(
+        providerLabel(target.provider, svc) +
+          ' is inspection only. Select a Codex developer in /team and revise the plan.',
+      )
+    if (selected.snapshot && target.provider !== 'codex')
+      return reply('Use a Codex developer for a pending desktop import.')
+    if (
+      flow === 'reviewed' &&
+      !team.roles.reviewer &&
+      target.provider === 'codex' &&
+      !svc?.openModel
+    )
+      return reply('Configure a reviewer in /team first.')
+    if (
+      svc?.available &&
+      (target.provider === 'codex' ||
+        (flow === 'reviewed' && (team.roles.reviewer?.provider || 'codex') === 'codex')) &&
+      !svc.available(target.account)
+    )
+      return reply('Choose a signed-in Codex login in /accounts.')
+    if (
+      nativeProvider(target.provider) &&
+      !svc?.native?.[target.provider]?.models.includes(
+        team.roles.developer?.model || target.selectedModel,
+      )
+    )
+      return reply('Choose an installed agent and model in /provider or /team.', [back])
+    if (target.provider === 'opencode' && !target.selectedModel && !team.roles.developer?.model)
       return reply('This agent is unavailable. Choose another with /provider.', [back])
+    if (budget(store, profile(), selected.project).reached)
+      return reply(
+        'Project budget reached. Check /budget in private chat. This request did not run.',
+        [back],
+      )
     const job = {
+      team: activeTeam,
+      flow,
+      preparing,
+      notes: action === 'approve' ? plan.source.notes : store.read(memoryKey).notes || [],
+      ...(action === 'approve'
+        ? {
+            approved: {
+              plan: plan.plan,
+              findings: plan.findings,
+              feedback: plan.feedback,
+              token: plan.token,
+              expires: plan.expires,
+            },
+          }
+        : {}),
+      ...(action === 'revise'
+        ? { previousPlan: { plan: plan.plan, findings: plan.findings }, feedback }
+        : {}),
       uid: selected.uid,
-      key: route(selected, svc).key,
-      flow: view === 'simple' ? 'solo' : undefined,
+      key: target.key,
       profile: profile(),
       room,
       n: state.active,
       message,
       request,
       compact,
-      ownVoice: Boolean(m.voice),
+      ownVoice: action ? plan.source.ownVoice : Boolean(m.voice),
       direct,
       files,
-      context: { reply: content(quoted), selection: m.quote?.text },
+      context: action ? plan.source.context : { reply: content(quoted), selection: m.quote?.text },
     }
     const submit = (permission) => {
-      if (paused || jobs.length >= 20) return reply('Queue unavailable. Please resend later.')
-      jobs.push({ ...job, permission })
-      persist()
-      if (current)
-        return reply('**Added to the queue**\nPosition ' + (jobs.length - 1), [
+      if (queue.paused || queue.jobs.length >= 20)
+        return reply('Queue unavailable. Please resend later.')
+      queue.enqueue({ ...job, permission })
+
+      if (queue.current)
+        return reply('**Added to the queue**\nPosition ' + (queue.jobs.length - 1), [
           [btn('View queue', '/queue')],
         ])
-      return pump()
+      return queue.pump()
     }
-    if (direct && selected.permission === 'ask' && !compact && selected.provider !== 'opencode') {
+    if (
+      direct &&
+      selected.permission === 'ask' &&
+      !compact &&
+      !preparing &&
+      target.provider === 'codex'
+    ) {
       if (pending.length) return reply('Finish the current task before requesting approval.')
       return gate.ask(job, selected, reply, submit)
     }
