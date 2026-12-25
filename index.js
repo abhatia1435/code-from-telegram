@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,38 +12,11 @@ import { accounts } from './accounts.js'
 import { compact } from './codex.js'
 import { workflow } from './providers.js'
 
-const home = join(homedir(), '.code-from-telegram')
-try {
-  process.loadEnvFile(join(home, '.env'))
-} catch (e) {
-  if (e.code !== 'ENOENT') throw e
-}
+import { runtime, verifyTelegram } from './runtime.js'
+
 const env = process.env
-const token = env.TELEGRAM_BOT_TOKEN
-const owner = Number(env.TELEGRAM_OWNER_ID)
-const botId = Number(env.TELEGRAM_BOT_ID)
-const group = Number(env.TELEGRAM_GROUP_ID || 0)
-const workspace = resolve(env.WORKSPACE || '.')
-const mode = env.ACCESS || 'read-only'
-const model = env.MODEL || undefined
-if (
-  !Number.isSafeInteger(botId) ||
-  botId <= 0 ||
-  Number(token?.split(':')[0]) !== botId ||
-  !/^\d+:[\w-]{25,}$/.test(token) ||
-  !Number.isSafeInteger(owner) ||
-  owner <= 0 ||
-  !Number.isSafeInteger(group) ||
-  group > 0 ||
-  !['workspace-write', 'read-only', 'danger-full-access'].includes(mode) ||
-  !(await stat(workspace)).isDirectory()
-) {
-  console.error(
-    'Invalid setup. Check Telegram token, owner ID, group ID, workspace and access in ' + home,
-  )
-  process.exit(1)
-}
-delete process.env.TELEGRAM_BOT_TOKEN
+const { home, token, owner, botId, group, workspace, mode, model, outbox } = runtime()
+
 const base = 'https://api.telegram.org/'
 async function api(method, params = {}, signal = AbortSignal.timeout(45000)) {
   const response = await fetch(base + 'bot' + token + '/' + method, {
@@ -60,7 +33,6 @@ async function api(method, params = {}, signal = AbortSignal.timeout(45000)) {
   return data.result
 }
 
-const outbox = join(import.meta.dirname, 'outbox')
 async function download(name) {
   const file = await exportFile(outbox, name)
   const form = new FormData()
@@ -98,7 +70,8 @@ export async function run({ message, files, context, request, direct, ...turn })
         throw new InputError('Voice is disabled. Please use text or enable local Whisper.')
       const limit = maxBytes
       const meta = await api('getFile', { file_id: file.file_id }, turn.signal)
-      if (!meta.file_size || meta.file_size > limit) throw new InputError('Send a file under 12 MiB.')
+      if (!meta.file_size || meta.file_size > limit)
+        throw new InputError('Send a file under 12 MiB.')
       const response = await fetch(base + 'file/bot' + token + '/' + meta.file_path, {
         signal: turn.signal,
       })
@@ -140,7 +113,8 @@ export async function run({ message, files, context, request, direct, ...turn })
           ' and suggest /download filename. Never export secrets.'
         : '',
       'Context: ' + JSON.stringify(context),
-      'Owner request: ' + (request.trim() || 'Describe the supplied content without taking actions.'),
+      'Owner request: ' +
+        (request.trim() || 'Describe the supplied content without taking actions.'),
     ].join('\n')
     return await workflow({ ...turn, request, workspace, mode, prompt, images })
   } finally {
@@ -150,8 +124,7 @@ export async function run({ message, files, context, request, direct, ...turn })
 }
 
 async function main() {
-  const me = await api('getMe')
-  if (me.id !== botId) throw Error('Wrong bot')
+  const me = await verifyTelegram({ token, botId })
   await mkdir(home, { recursive: true, mode: 0o700 })
   const store = sessions(join(home, me.id + '-' + owner + '.sqlite'))
   await mkdir(outbox, { recursive: true })
@@ -166,9 +139,10 @@ async function main() {
     notify: (text) => api('sendMessage', { chat_id: owner, text }),
   })
   await svc.refresh()
-  await api('setMyCommands', { commands: commandList, scope: { type: 'chat', chat_id: owner } }).catch(
-    () => console.error('Command registration failed.'),
-  )
+  await api('setMyCommands', {
+    commands: commandList,
+    scope: { type: 'chat', chat_id: owner },
+  }).catch(() => console.error('Command registration failed.'))
   const monitor = () => svc.monitor().catch(() => console.error('Usage check failed.'))
   setInterval(monitor, 300000)
   void monitor()
@@ -199,7 +173,9 @@ async function main() {
           })
       }
     } catch {
-      console.error('Polling failed. Check network, webhook and duplicate instances. Retrying in 5s.')
+      console.error(
+        'Polling failed. Check network, webhook and duplicate instances. Retrying in 5s.',
+      )
       await sleep(5000)
     }
   }

@@ -1,6 +1,6 @@
 // Run manually from the intended desktop conversation only. Never invoked by Telegram.
 import { rpc } from './codex.js'
-import { homedir } from 'node:os'
+import { dataHome } from './runtime.js'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 const threadId = process.env.CODEX_THREAD_ID
@@ -22,7 +22,7 @@ await rpc(process.cwd(), null, async (call) => {
   }
   if (!history.length) throw Error('No messages')
   await writeFile(
-    join(homedir(), '.code-from-telegram', 'desktop.json'),
+    join(dataHome(), 'desktop.json'),
     JSON.stringify(history.slice(-20)),
     { mode: 0o600, flag: 'wx' },
   )

@@ -27,35 +27,45 @@ Tap **Tests** and ask `What edge cases are missing?` Codex resumes the first con
 
 ## Set up the Telegram bot
 
-You'll need Git, Node.js 24.2 or newer, a ChatGPT account with Codex access, and your numeric Telegram user ID.
+Create a dedicated bot with [BotFather](https://t.me/BotFather) using `/newbot`. Have its token, your personal numeric Telegram ID and a ChatGPT account with Codex access ready. Keep the token out of chat. Only one running bot can poll a token. Use a second token to try another host while the first is online.
 
-Create a dedicated bot with [BotFather](https://t.me/BotFather) using `/newbot`. Save the full token somewhere private. The digits before the colon are the **bot ID**. Your **owner ID** is the numeric ID of your personal Telegram account.
-
-```sh
-git clone https://github.com/dns-utilities/code-from-telegram.git
-cd code-from-telegram
-npm ci
-```
+Download and extract the source ZIP or clone [the repository](https://github.com/dns-utilities/code-from-telegram). Choose one host. Run commands from the extracted folder. The wizard hides the token, checks the bot identity and rejects active webhooks. Enter an existing project's full path or press Enter for an empty workspace. The wizard starts Codex with read-only access.
 
 ### Windows
 
-Run `.\setup.ps1` in PowerShell. It prompts for both IDs and the token, writes `~/.code-from-telegram/.env`, and starts the bot in the foreground. Press Ctrl+C to stop it.
+Double-click **setup.cmd** on Windows 10 or 11. Setup downloads a verified copy of Node 24, installs the pinned dependencies and starts the **Code from Telegram** task at sign-in. Keep the computer awake. If Git is missing, setup offers to install it through WinGet. If Windows blocks a downloaded script, review the source and unblock the trusted ZIP in Properties before extracting it again.
 
-To start the bot whenever you sign in to Windows, stop the foreground process and run `.\setup.ps1 -AutoStart` once. You can manage the task under **Code from Telegram** in Task Scheduler.
+To check dependencies without a token or a new task, run `.\setup.ps1 -Check`. For a foreground installation use `.\setup.ps1` instead of the launcher. To run it again, open PowerShell in `$HOME\.code-from-telegram\app` and run `.\runtime\node.exe --import ./host.js index.js`.
 
-### Linux and macOS
+### Linux
 
-```sh
-mkdir -p ~/.code-from-telegram
-cp -n .env.example ~/.code-from-telegram/.env
-chmod 600 ~/.code-from-telegram/.env
-```
+Run `bash setup.sh` as an ordinary user on a recent x64 or ARM64 Linux host with Bash, Git, curl, tar, xz, sha256sum and a systemd user session. Setup installs a private copy of Node 24 and starts `code-from-telegram.service`. Run `loginctl enable-linger` if the service should start before login and stay up after logout.
 
-Fill in `TELEGRAM_OWNER_ID`, `TELEGRAM_BOT_ID` and `TELEGRAM_BOT_TOKEN` in that file. Run `npm start` from the checkout. Keep the process running and the host online. Only one process can poll a bot token.
+Check the service with `systemctl --user status code-from-telegram`. Logs are available with `journalctl --user -u code-from-telegram`. Use `bash setup.sh --check` for a temporary smoke test or `bash setup.sh --foreground` when systemd is unavailable. To resume a foreground install, set `CFT_HOME` to the data directory, change to `$CFT_HOME/app` and run `./bin/node index.js`.
+
+### Railway
+
+Run `node deploy-railway.js` from a computer with Node 24.2 or newer and a signed-in [Railway CLI](https://docs.railway.com/cli). Use `railway login` first. The wizard asks before it creates a billable project. Choose your Railway workspace if prompted. To check the deployment files and CLI without creating resources, run `node deploy-railway.js --check`.
+
+The wizard uploads only the app and build files. It never includes the local data directory. It creates one worker, sets `TELEGRAM_OWNER_ID` and `TELEGRAM_BOT_TOKEN` through standard input and mounts a [persistent volume](https://docs.railway.com/volumes) at `/data`. The worker polls Telegram without a public domain. Check for `Polling @your_bot` in the deployment logs. If setup stops early, inspect the project before retrying. Each run creates a new project.
+
+The Railway worker cannot use files on your PC. Put a separate copy of your project under `/data/bridge/workspace` through a Railway shell. Set `WORKSPACE` to the project directory in the service variables. Use Railway backups before changing hosts. Sign in to Codex on each host separately.
+
+### First conversation
+
+Open the bot in a private chat and send `/start`, then `/login browser` on Windows or `/login device` on a headless host. Complete sign-in and check `/health`. To add another account, send `/addaccount work browser` or `/addaccount work device`. Check `/accounts` before switching.
+
+### Installation and storage
+
+One process reads Telegram updates, writes the local queue and runs agents on that host. Running two copies against the same token can interrupt message delivery. Keep one replica and stop the old host before switching. A fresh install starts with empty sessions. It does not move existing conversations, repositories or account credentials.
+
+The launchers share the same setup checks and bot process. Each host keeps its own SQLite database, Codex logins and `outbox/` under `~/.code-from-telegram` or `/data/bridge` on Railway. Local setup stores settings in `.env` there and installs a separate copy of the app under `app/`. Editing the downloaded source will not update this copy. Stop the service and back up the data directory before upgrading. Rerunning a local installer leaves existing settings and services untouched.
+
+For manual installs, including macOS, use Git and Node 24.2 or newer. Run `npm ci`, copy `.env.example` to `~/.code-from-telegram/.env`, restrict access to your user and fill in the settings. Run `npm start` under a supervisor. Older source installations keep their original workspace and checkout-relative outbox. Setting `CFT_HOME` to an absolute path selects a separate data directory.
 
 ### Choose a project and access level
 
-By default, Codex has read-only access to this checkout. To work on another repository, edit `~/.code-from-telegram/.env` and restart the bot.
+To work on another repository, edit `~/.code-from-telegram/.env` and restart the bot.
 
 ```dotenv
 WORKSPACE=/absolute/path/to/your/project
@@ -64,11 +74,7 @@ ACCESS=read-only
 
 Set `ACCESS=workspace-write` to let Codex change files. **The bot runs commands without asking for approval.** Start with a repository you can restore. Keep credentials out of the workspace and treat files and quoted messages as untrusted input.
 
-### Sign in to Codex
-
-Send `/login browser` in a private chat and finish signing in on the computer running the bot. Select the workspace you want Codex to use. On a server without a browser, use `/login device` if your account allows device codes. If you see a request for administrator approval, check the [Codex sign-in options](https://developers.openai.com/codex/auth/).
-
-Send `/health` to check the connection, then try the [session example](#example-switch-between-coding-sessions).
+If your workspace blocks device codes, check the [Codex sign-in options](https://developers.openai.com/codex/auth/).
 
 ### Use a group
 
@@ -107,7 +113,7 @@ Switching agents or logins can send the new agent an excerpt of the previous req
 | `/model`, `/effort`, `/compact` | Choose a model, adjust reasoning effort or compact the current thread. |
 | `/status`, `/usage`, `/health` | Check the session, remaining Codex limits or host resources. Reset times use UTC. |
 | `/queue`, `/queue clear`, `/stop` | List jobs, remove waiting jobs or interrupt the current task. Stopping a task leaves any changes in place. |
-| `/download report.pdf` | Send a file from the checkout's `outbox/` directory in a private chat. |
+| `/download report.pdf` | Send a file from the bot's `outbox/` directory in a private chat. |
 | `/desktop` | Start a private session from a saved desktop conversation. |
 | `/disconnect`, `/logout` | Unlink the group or sign out of Codex from a private chat. |
 

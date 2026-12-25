@@ -1,0 +1,8 @@
+**
+!package.json
+!package-lock.json
+!*.js
+!voice.py
+!container.sh
+!Dockerfile
+*.test.js
