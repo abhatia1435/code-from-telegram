@@ -1,3 +1,5 @@
+import { permissions, bounded } from './permissions.js'
+import { access } from './ui.js'
 import { randomBytes } from 'node:crypto'
 import { btn, back, panel, splitChoices, strong } from './ui.js'
 const nonce = () => randomBytes(8).toString('hex')
@@ -56,11 +58,13 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
   const mention = new RegExp('(^|\\s)@' + me.username + '\\b', 'ig')
   const jobs = store.read('jobs').queue || []
   const persist = () => store.write('jobs', { queue: jobs })
+  const gate = permissions(mode, btn, back, access)
   const locks = new Set()
   let current,
     paused = jobs.length > 0
   const profile = () => (svc ? svc.namespace?.() || svc.profile() : 'test')
-  const belongs = (job) => job.profile === profile() && (job.direct || job.message.chat.id === linked)
+  const belongs = (job) =>
+    job.profile === profile() && (job.direct || job.message.chat.id === linked)
   const local = (room) => jobs.filter((j) => j.room === room)
   async function pump() {
     if (current || paused || !jobs.length) return
@@ -97,12 +101,14 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           throw new InputError('The selected Codex login is unavailable. Open /accounts.')
         if (job.key && job.key !== target.key)
           throw new InputError('Provider changed. Select the original provider and resend.')
-        const transfer = session.lastKey && session.lastKey !== target.key ? session.handoff : undefined
+        const transfer =
+          session.lastKey && session.lastKey !== target.key ? session.handoff : undefined
         answer = await run({
           ...job,
           signal,
           ...target,
-          model: target.provider === 'opencode' ? svc.openModel : session.model || login?.model,
+          workflow: job.flow || target.workflow,
+          model: target.provider === 'opencode' ? target.openModel : session.model || login?.model,
           codexModel: session.model || login?.model,
           openModel: svc?.openModel,
           effort: target.provider === 'codex' ? session.effort : undefined,
@@ -165,7 +171,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
   }
   async function handle(m) {
     const direct = m.chat.type === 'private'
-    if (m.from?.id !== owner || m.sender_chat || m.from.is_bot || (direct && m.chat.id !== owner)) return
+    if (m.from?.id !== owner || m.sender_chat || m.from.is_bot || (direct && m.chat.id !== owner))
+      return
     const text = content(m).trim()
     const reply = (value, keys) => send(m, value, keys)
     const command = text.match(/^\/(\w+)(?:@(\w+))?(?:\s+([\s\S]*))?$/)
@@ -188,7 +195,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     if (
       !direct &&
-      (m.chat.id !== linked || (!command && stripped === text && m.reply_to_message?.from?.id !== me.id))
+      (m.chat.id !== linked ||
+        (!command && stripped === text && m.reply_to_message?.from?.id !== me.id))
     )
       return
     // Long polling can return hours-old requests after the host wakes up.
@@ -199,13 +207,16 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       !['menu', 'help', 'status', 'health', 'sessions', 'usage', 'start'].includes(cmd)
     ) {
       if (direct || linked === m.chat.id) {
-        store.write('held/' + m.chat.id + '/' + m.message_id, { messageId: m.message_id, date: m.date })
+        store.write('held/' + m.chat.id + '/' + m.message_id, {
+          messageId: m.message_id,
+          date: m.date,
+        })
         return reply(
           'I was offline when this arrived. Please resend it if you still want me to act. Nothing was run.',
         )
       }
     }
-    if (cmd === 'help') return reply(help, [back])
+    if (cmd === 'help' && !svc?.onboarding) return reply(help, [back])
     if (cmd === 'health')
       return reply(
         '**Host health**\n\n' +
@@ -215,6 +226,34 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           (paused ? ' (paused)' : ''),
         [[btn('Refresh', '/health')], back],
       )
+    if (direct && !['grant', 'access'].includes(cmd)) gate.cancel()
+    if (cmd === 'balance') cmd = 'accounts'
+    if (cmd === 'tune') cmd = 'alerts'
+    if (
+      !direct &&
+      ['inspect', 'setup', 'agents', 'signin', 'signout', 'browser', 'device', 'alerts'].includes(
+        cmd,
+      )
+    )
+      return reply('Manage accounts in private chat.')
+    if (svc?.onboarding) {
+      m.sessionTag = () => {
+        if (!profile()) return 'none'
+        const active = store.read(
+          profile() + '/' + m.chat.id + '/' + (m.is_topic_message ? m.message_thread_id : 0),
+        )
+        return active.list[active.active - 1]?.uid?.slice(0, 12) || 'none'
+      }
+    }
+    if (direct && svc?.onboarding) {
+      const setupReply = svc.onboarding(cmd, arg, reply, m.text?.trim())
+      if (setupReply !== undefined) return setupReply
+      if (cmd === 'browser' || cmd === 'device') {
+        const method = cmd
+        cmd = arg === 'main' ? 'login' : 'addaccount'
+        arg = cmd === 'login' ? method : arg + ' ' + method
+      }
+    }
     if (cmd === 'addaccount' || (cmd === 'logout' && arg)) {
       if (!direct) return reply('Manage accounts in private chat.')
       if (current || jobs.length || locks.size || svc.busy())
@@ -223,7 +262,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     if (cmd === 'login' || cmd === 'logout') {
       if (!direct) return reply('Use this in a private message.')
-      if (current || locks.size || (jobs.length && !paused))
+      if (svc?.busy?.() || current || locks.size || (jobs.length && !paused))
         return reply('Wait for queued work to finish.')
       if (cmd === 'login' && arg && !['browser', 'device'].includes(arg))
         return reply('Use /login browser on the bot PC or /login device for a device code.')
@@ -231,46 +270,150 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       return svc.switchAccount(cmd === 'login', reply, method)
     }
     if (svc?.busy()) return reply('Sign-in change in progress.')
-    if (!profile() || (svc?.namespace && !svc.profile() && !svc.openModel && !svc.anyLogin()))
+    if (cmd === 'agents') cmd = 'provider'
+    if (cmd === 'provider' && !['codex', 'opencode', 'claude', 'gemini'].includes(arg))
+      return reply(
+        '**Choose an agent**\n\nCodex uses your selected account. OpenCode, Claude and Gemini use the host OpenCode login for text and inspection. Provider charges may apply. Switching shares a short excerpt of the last turn.',
+        [
+          [btn('Codex', '/provider codex'), btn('OpenCode', '/provider opencode')],
+          [btn('Claude', '/provider claude'), btn('Gemini', '/provider gemini')],
+          back,
+        ],
+      )
+    if (
+      cmd === 'provider' &&
+      arg !== 'codex' &&
+      !(arg === 'opencode' ? svc?.openModel : svc?.modelsByAgent?.[arg])
+    )
+      return reply(
+        'Set ' +
+          (arg === 'opencode' ? 'OPENCODE_MODEL' : arg.toUpperCase() + '_OPENCODE_MODEL') +
+          ' to an authorized provider/model on the host. No agent was changed.',
+        [back],
+      )
+    if (
+      !profile() ||
+      (svc?.namespace &&
+        !svc.profile() &&
+        !Object.values(svc.modelsByAgent || { open: svc.openModel }).some(Boolean) &&
+        !svc.anyLogin())
+    ) {
+      if (direct && svc?.onboarding) {
+        if (cmd === 'accounts') return svc.dashboard(undefined, reply)
+        return svc.onboarding('setup', '', reply)
+      }
       return reply(
         '**Connect Codex**\n\nSign in from a private chat. Choose Browser if you are at the host computer.',
         direct
           ? [[btn('Browser', '/login browser', 'primary'), btn('Device code', '/login device')]]
           : undefined,
       )
+    }
     const room = profile() + '/' + m.chat.id + '/' + (m.is_topic_message ? m.message_thread_id : 0)
     const state = store.read(room)
     const session = state.list[state.active - 1]
+    m.sessionTag = () => state.list[state.active - 1]?.uid?.slice(0, 12) || 'none'
+    if (m.callback && m.expectedSession !== undefined && m.expectedSession !== m.sessionTag())
+      return reply('This button belongs to another chat. Open /menu for the current one.', [back])
     const pending = local(room)
+    const project = 'default'
+    const view = state.views?.[project]
+    if (cmd === 'grant')
+      return gate.decide({
+        arg,
+        direct,
+        callback: m.callback,
+        session,
+        room,
+        reply,
+        busy: pending.length || locks.has(room),
+      })
+    if (cmd === 'access')
+      return gate.menu({
+        direct,
+        session,
+        reply,
+        arg,
+        busy: pending.length || locks.has(room),
+        save: () => store.write(room, state),
+        callback: m.callback,
+        inspect: session?.provider === 'opencode',
+      })
+    if (cmd === 'mode') {
+      if (!['simple', 'advanced'].includes(arg))
+        return reply(
+          'Choose a mode for this chat. Simple sends normal messages directly to your agent. Advanced restores saved workflows.',
+          [[btn('Simple', '/mode simple'), btn('Advanced', '/mode advanced')], back],
+        )
+      if (pending.length || locks.has(room) || session?.plan)
+        return reply('Finish the current work or resolve your pending plan first.', [back])
+      state.views = { ...state.views, [project]: arg }
+      store.write(room, state)
+      if (direct) await svc?.setCommands?.(arg)
+      return reply(...panel({ state, svc, mode, direct }))
+    }
+    if (cmd === 'help')
+      return reply(
+        view === 'advanced' || arg === 'all'
+          ? help
+          : '**Quick guide**\n\n/new · /sessions · /use 2\n/provider · /model · /effort\n/accounts · /usage · /access\n/stop · /download · /setup\n\nSend text, a photo or a document. Use /mode to change how tasks run.',
+        [[btn('All commands', '/help all')], back],
+      )
+
+    if (cmd === 'inspect') return svc.inspect(arg, reply)
     if (cmd === 'accounts' || cmd === 'account' || cmd === 'provider' || cmd === 'workflow') {
       if (cmd === 'accounts' && !svc?.dashboard) return reply('Accounts unavailable.')
       if (!direct && ['account', 'accounts'].includes(cmd))
         return reply('Manage accounts in private chat.')
       if (cmd === 'accounts' || (cmd === 'account' && !arg))
-        return svc.dashboard(session?.account || 'main', reply)
+        return svc.dashboard((session || state).account || 'main', reply)
+      if (cmd === 'provider' && !session) {
+        if (arg === 'codex' && svc?.available && !svc.available(state.account || 'main'))
+          return reply('Connect a Codex account in private chat.', [back])
+        state.provider = arg === 'codex' ? 'codex' : 'opencode'
+        state.agent = ['claude', 'gemini'].includes(arg) ? arg : undefined
+        store.write(room, state)
+        return reply('New conversations here will use ' + arg + '.', [
+          [btn('New chat', '/new')],
+          back,
+        ])
+      }
+      if (cmd === 'account' && !session) {
+        if (!svc.available(arg)) return reply('Choose a signed-in account.', [back])
+        state.provider = 'codex'
+        delete state.agent
+        state.account = arg
+        delete state.model
+        delete state.effort
+        store.write(room, state)
+        return reply('New conversations here will use ' + arg + '.', [
+          [btn('New chat', '/new')],
+          back,
+        ])
+      }
       if (!session)
         return reply('Start or select a new conversation first.', [
           [btn('New chat', '/new'), btn('Sessions', '/sessions')],
         ])
-      if (locks.has(room) || pending.length) return reply('Wait for the current task to finish.', [back])
+      if (locks.has(room) || pending.length)
+        return reply('Wait for the current task to finish.', [back])
       if (cmd === 'account') {
         if (!svc.available(arg)) return reply('Choose a signed-in account.', [back])
+        if ((session.account || 'main') === arg && (session.provider || 'codex') === 'codex')
+          return reply(...panel({ state, svc, mode, direct }))
+        delete session.agent
         session.account = arg
         session.provider = 'codex'
         delete session.model
         delete session.effort
       }
       if (cmd === 'provider') {
-        if (!['opencode', 'codex'].includes(arg))
-          return reply(
-            '**Choose an agent**\n\nCodex uses your selected login. OpenCode uses the host CLI for text and code inspection. Switching shares the next request and a short excerpt of the last turn.',
-            [[btn('Codex', '/provider codex'), btn('OpenCode', '/provider opencode')], back],
-          )
-        if (arg === 'opencode' && (!svc.openModel || session.snapshot))
-          return reply('Configure OPENCODE_MODEL and use a chat without a pending desktop import.', [
-            back,
-          ])
-        session.provider = arg
+        if (arg !== 'codex' && session.snapshot)
+          return reply('Finish the pending desktop import with Codex first.', [back])
+        if (arg === 'codex' && svc?.available && !svc.available(session.account || 'main'))
+          return reply('Connect a Codex account in private chat.', [back])
+        session.provider = arg === 'codex' ? 'codex' : 'opencode'
+        session.agent = ['claude', 'gemini'].includes(arg) ? arg : undefined
       }
       if (cmd === 'workflow') {
         if (!['solo', 'reviewed'].includes(arg))
@@ -281,6 +424,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         if (arg === 'reviewed' && !svc.openModel)
           return reply('Set OPENCODE_MODEL on the host first.', [back])
         session.workflow = arg
+        state.views = { ...state.views, [project]: 'advanced' }
       }
       delete session.choice
       store.write(room, state)
@@ -294,11 +438,15 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         return reply('Use /download filename for a file in the outbox, up to 12 MiB.')
       }
     }
-    if (cmd === 'usage' && session?.provider === 'opencode')
+    if (cmd === 'usage' && (session || state).provider === 'opencode')
       return reply(
-        '**OpenCode**\n' + svc.openModel + '\nQuota information is managed by its provider.',
+        '**OpenCode**\n' +
+          route(session || state, svc).openModel +
+          '\nQuota information is managed by its provider.',
         [back],
       )
+    if (cmd === 'usage' && svc?.showUsage)
+      return svc.showUsage((session || state).account, reply, direct)
     if (cmd === 'usage')
       return reply(
         '**Codex usage**\n\n' +
@@ -328,7 +476,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     if (cmd === 'settings')
       return reply(
-        '**Session settings**\n\n' + (session ? strong(session.name) : 'Start a chat to manage it.'),
+        '**Session settings**\n\n' +
+          (session ? strong(session.name) : 'Start a chat to manage it.'),
         [
           ...(session
             ? [
@@ -374,7 +523,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       arg = 'I chose option ' + (Number(index) + 1) + ': ' + choice.options[index]
     }
     if (cmd === 'stop' || cmd === 'cancel') {
-      if (current?.room !== room || (arg && arg !== current.token)) return reply('Nothing running here.')
+      if (current?.room !== room || (arg && arg !== current.token))
+        return reply('Nothing running here.')
       current.controller.abort()
       return reply('Stop requested. Check for partial changes. Pending requests will continue.')
     }
@@ -450,7 +600,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     if (!session) {
       state.active = state.list.push({
         name: title(request) || 'Media',
-        provider: svc?.openModel && !svc.profile() ? 'opencode' : 'codex',
+        account: state.account,
+        agent: state.agent,
+        provider:
+          state.provider ||
+          (!state.account && svc?.openModel && !svc.profile() ? 'opencode' : 'codex'),
         model: state.model,
         effort: state.effort,
       })
@@ -469,9 +623,12 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     const selected = state.list[state.active - 1]
     identify(selected)
-    jobs.push({
+    if (route(selected, svc).provider === 'opencode' && !route(selected, svc).openModel)
+      return reply('This agent is unavailable. Choose another with /provider.', [back])
+    const job = {
       uid: selected.uid,
       key: route(selected, svc).key,
+      flow: view === 'simple' ? 'solo' : undefined,
       profile: profile(),
       room,
       n: state.active,
@@ -482,13 +639,22 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       direct,
       files,
       context: { reply: content(quoted), selection: m.quote?.text },
-    })
-    persist()
-    if (current)
-      return reply('**Added to the queue**\nPosition ' + (jobs.length - 1), [
-        [btn('View queue', '/queue')],
-      ])
-    return pump()
+    }
+    const submit = (permission) => {
+      if (paused || jobs.length >= 20) return reply('Queue unavailable. Please resend later.')
+      jobs.push({ ...job, permission })
+      persist()
+      if (current)
+        return reply('**Added to the queue**\nPosition ' + (jobs.length - 1), [
+          [btn('View queue', '/queue')],
+        ])
+      return pump()
+    }
+    if (direct && selected.permission === 'ask' && !compact && selected.provider !== 'opencode') {
+      if (pending.length) return reply('Finish the current task before requesting approval.')
+      return gate.ask(job, selected, reply, submit)
+    }
+    return submit(mode ? bounded(mode, selected.permission) : undefined)
   }
   return handle
 }

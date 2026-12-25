@@ -27,9 +27,9 @@ Tap **Tests** and ask `What edge cases are missing?` Codex resumes the first con
 
 ## Set up the Telegram bot
 
-Create a dedicated bot with [BotFather](https://t.me/BotFather) using `/newbot`. Have its token, your personal numeric Telegram ID and a ChatGPT account with Codex access ready. Keep the token out of chat. Only one running bot can poll a token. Use a second token to try another host while the first is online.
+Create a dedicated bot with [BotFather](https://t.me/BotFather) using `/newbot`. Have its token ready. For Codex, you also need a ChatGPT account with Codex access. Keep the token out of chat. Only one running bot can poll a token. Use a second token to try another host while the first is online.
 
-Download and extract the source ZIP or clone [the repository](https://github.com/dns-utilities/code-from-telegram). Choose one host. Run commands from the extracted folder. The wizard hides the token, checks the bot identity and rejects active webhooks. Enter an existing project's full path or press Enter for an empty workspace. The wizard starts Codex with read-only access.
+Download and extract the source ZIP or clone [the repository](https://github.com/dns-utilities/code-from-telegram). Choose one host. Run commands from the extracted folder. The wizard hides the token, checks the bot identity and rejects active webhooks. Enter your numeric Telegram user ID or press Enter to get a private pairing link. Open the link, tap Start and confirm your ID in the terminal within three minutes. Pairing reads pending updates, so use it only with a new bot. Enter an existing project's full path or press Enter for an empty workspace. The wizard starts Codex with read-only access.
 
 ### Windows
 
@@ -53,7 +53,13 @@ The Railway worker cannot use files on your PC. Put a separate copy of your proj
 
 ### First conversation
 
-Open the bot in a private chat and send `/start`, then `/login browser` on Windows or `/login device` on a headless host. Complete sign-in and check `/health`. To add another account, send `/addaccount work browser` or `/addaccount work device`. Check `/accounts` before switching.
+Send `/setup` privately. Tap **ChatGPT · Codex**, then **Browser** on the bot PC or **Device code** on a headless host. Sign in and check `/health`. For a second login, open **Accounts**, tap **Add account**, send a short name and choose a sign-in method. Sign in separately on each host.
+
+### Everyday controls
+
+New conversations use **Simple mode** by default. Open `/menu` to choose an agent, switch conversations, check usage or change reasoning. **Advanced mode** adds workflow selection and queue management. Use `/mode simple` for direct requests and `/mode advanced` to restore saved workflows. Existing reviewed conversations keep their workflow until you switch. This choice applies to this chat or topic.
+
+Use `/access` in a private conversation to choose **Read only**, **Workspace** or **Ask me** within the host's `ACCESS` setting. Ask me pauses the task before execution. Allow workspace access once, run read-only or deny it within two minutes. Approval covers the whole task. Opening another command or restarting cancels the pending request. Full access requires `ACCESS=danger-full-access` on the host. Returning to full access from a lower setting also requires confirmation in Telegram. Groups follow host policy.
 
 ### Installation and storage
 
@@ -72,7 +78,7 @@ WORKSPACE=/absolute/path/to/your/project
 ACCESS=read-only
 ```
 
-Set `ACCESS=workspace-write` to let Codex change files. **The bot runs commands without asking for approval.** Start with a repository you can restore. Keep credentials out of the workspace and treat files and quoted messages as untrusted input.
+Set `ACCESS=workspace-write` to let Codex change files. **Codex can run commands without individual confirmation.** Start with a repository you can restore. Keep credentials out of the workspace and treat files and quoted messages as untrusted input.
 
 If your workspace blocks device codes, check the [Codex sign-in options](https://developers.openai.com/codex/auth/).
 
@@ -84,16 +90,22 @@ Only your Telegram ID can start work or use the buttons. Everyone in the group c
 
 ## Accounts, agents and reviews
 
+The account picker shows both usage windows. Each button shows the lower remaining percentage. Tap a name to refresh its limits and see the reset times before selecting **Use**. A missing reading means capacity is unknown.
+
+The bot checks after tasks and every five minutes. At 10% and 5% remaining it updates one silent private message across accounts. Reset notices start off. Use `/alerts` to start at 25%, 10% or 5%, turn warnings off, or enable reset updates. The bot never switches logins or retries unfinished tasks on its own.
+
 Existing sessions keep their numbers and Codex threads. Your original login is called `main`. Back up the bot's data directory while the bot is stopped before upgrading.
 
 | Command | What it does |
 | --- | --- |
-| `/accounts` | Show Codex logins, remaining usage and reset times in a private chat. |
+| `/accounts` | Compare logins and select one in private chat. |
 | `/addaccount work browser` | Sign in to a separate Codex home. Use `device` on a headless host if your workspace permits it. |
 | `/account work`, `/account main` | Choose a Codex login for the active private session. Switching is manual. |
 | `/logout work` | Sign out of the named login. Plain `/logout` signs out of `main`. |
-| `/provider opencode`, `/provider codex` | Change the agent for this session. Each agent and Codex login resumes its own thread. |
+| `/provider` | Choose Codex, OpenCode, Claude or Gemini. Each selection resumes its own thread. |
 | `/workflow reviewed`, `/workflow solo` | Ask the other agent for an independent review or turn reviews off. Solo is the default. |
+
+Claude and Gemini use the [OpenCode provider configuration](https://opencode.ai/docs/providers/). Set `CLAUDE_OPENCODE_MODEL` and `GEMINI_OPENCODE_MODEL` to authorized provider/model IDs from `opencode models` on this host. These choices use OpenCode for text and code inspection. They do not use native Claude Code or Gemini CLI subscriptions. Check provider billing before sending a prompt. Leave either variable empty to disable that choice.
 
 To enable [OpenCode](https://opencode.ai/docs/), install the CLI on the host, sign in as the user running the bot and choose a model from `opencode models`. Set `OPENCODE_MODEL=provider/model` in the bot's environment and restart. Set `OPENCODE_BIN` if the executable is outside PATH. Tested with OpenCode 2.4.2. OpenCode uses its host credentials and provider billing. Check its limits with that provider.
 
@@ -125,7 +137,7 @@ Attach an image, text file, PDF, DOCX or XLSX file up to 12 MiB. The host needs 
 2. `bridge.js` checks the sender, finds the active session and queues the request in SQLite. One job runs at a time. The queue holds up to 20 jobs.
 3. `providers.js` runs the selected agent and starts a separate reviewer when requested. `telegram.js` edits a progress message as the job runs and replaces it with the answer.
 4. `ui.js` formats code blocks, paths and activity summaries using Telegram message entities. Choice buttons expire after 30 minutes or when you continue the conversation.
-5. `codex.js` and `services.js` handle sign-in, models, compaction and usage. The bot checks limits after requests and every five minutes. It sends private alerts at 10% and 5% remaining.
+5. `codex.js` and `services.js` handle sign-in, models, compaction and usage. `usage.js` combines alerts into one private message.
 
 The bot holds incoming requests older than 30 minutes for you to resend. After a restart, check for partial changes before sending `/queue resume` in a private chat. The bot skips the interrupted job and continues with waiting jobs.
 

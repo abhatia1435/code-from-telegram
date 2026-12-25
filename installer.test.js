@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -11,7 +12,6 @@ import {
   statSync,
   writeFileSync,
   readFileSync,
-  rmSync,
   readdirSync,
 } from 'node:fs'
 import { dataHome, identity, verifyTelegram } from './runtime.js'
@@ -23,7 +23,7 @@ const values = { TELEGRAM_BOT_TOKEN: token, TELEGRAM_OWNER_ID: '456' }
 const account = identity(values)
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'bot test #'))
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }))
   return dir
 }
 function mock(url = '') {

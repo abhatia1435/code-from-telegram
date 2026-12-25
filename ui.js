@@ -1,4 +1,9 @@
-export const btn = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) })
+import { bounded } from './permissions.js'
+export const btn = (text, callback_data, style) => ({
+  text,
+  callback_data,
+  ...(style ? { style } : {}),
+})
 export const back = [btn('‹  Menu', '/menu')]
 export const code = (s) => '`' + String(s).replace(/[`\n]/g, ' ') + '`'
 export const strong = (s) => '**' + String(s).replace(/[*`\n]/g, ' ') + '**'
@@ -10,10 +15,14 @@ export const access = (mode) =>
   })[mode] || 'Default'
 export const commandList = Object.entries({
   menu: 'Open the control panel',
+  setup: 'Connect your agents',
+  mode: 'Choose Simple or Advanced mode',
+  access: 'See or reduce session permissions',
+  alerts: 'Manage usage alerts',
   addaccount: 'Connect another Codex login',
   account: 'Select a login for this chat',
   accounts: 'View logins and usage',
-  provider: 'Choose Codex or OpenCode',
+  provider: 'Choose Codex, OpenCode, Claude or Gemini',
   workflow: 'Choose solo or reviewed mode',
   sessions: 'Switch or manage conversations',
   new: 'Start a conversation',
@@ -36,27 +45,62 @@ export const commandList = Object.entries({
   logout: 'Sign out of Codex',
 }).map(([command, description]) => ({ command, description }))
 
+export const basicCommands = commandList.filter(({ command }) =>
+  'menu new sessions provider model effort accounts usage access project stop mode setup help'
+    .split(' ')
+    .includes(command),
+)
+
 export function panel({ state, svc, mode, direct, paused, busy, heading }) {
   const s = state.list[state.active - 1]
+  const sessionAccess = s?.permission === 'ask' ? 'Ask me' : access(bounded(mode, s?.permission))
+  const view = state.views?.[s ? s.project || 'default' : state.project || 'default']
   const name = s?.name === 'Desktop copy' ? 'Desktop conversation' : s?.name
-  const open = s?.provider === 'opencode'
+  const open = (s || state).provider === 'opencode'
+  const agent = (s || state).agent
+  const openLabel = agent === 'claude' ? 'Claude' : agent === 'gemini' ? 'Gemini' : 'OpenCode'
   const model = open
-    ? svc.openModel
-    : s?.model || state.model || svc?.select?.(s?.account)?.model || svc?.model || 'Default'
+    ? (agent ? svc.modelsByAgent?.[agent] : svc.openModel) || 'Unavailable'
+    : s?.model ||
+      state.model ||
+      svc?.select?.((s || state).account)?.model ||
+      svc?.model ||
+      'Default'
   const effort = s?.effort || state.effort || 'auto'
   const status = paused ? 'Paused' : busy ? 'Working' : 'Ready'
   const lines = [
-    strong(heading || 'Control panel'),
+    strong(heading || 'Code from Telegram'),
     '',
     name ? 'Session   ' + strong(name) : 'Send a message to start a conversation.',
     'Agent     ' +
-      (open ? 'OpenCode' : direct ? 'Codex (' + (s?.account || 'main') + ')' : 'Codex') +
+      (open
+        ? openLabel
+        : direct
+          ? 'Codex (' + (s?.account || state.account || 'main') + ')'
+          : 'Codex') +
       '  /  ' +
       (s?.workflow || 'solo'),
     'Model      ' + code(model) + (open ? '' : '  /  ' + effort),
-    'Access    ' + (open ? 'Inspection only' : access(mode)),
+    'Access    ' + (open ? 'Inspection only' : sessionAccess),
   ]
   if (direct && svc?.workspace) lines.push('', '**Workspace**', code(svc.workspace))
+  const advanced = view === 'advanced' || (!view && Boolean(s?.workflow === 'reviewed'))
+  if (!advanced && !heading) {
+    const basic = [
+      [btn('＋  New chat', '/new', 'primary'), btn('Sessions', '/sessions')],
+      [btn('Agent', '/provider'), btn('Model', '/model'), btn('Reasoning', '/effort')],
+      [
+        ...(direct ? [btn('Accounts', '/accounts')] : []),
+        btn('Usage', '/usage'),
+        btn('Access', '/access'),
+      ],
+      [btn('Settings', '/settings'), btn('Help', '/help')],
+      ...(s?.plan ? [[btn('Pending plan', '/proposal')]] : []),
+      ...(status === 'Paused' ? [[btn('Recover queue', '/queue')]] : []),
+      [btn('Advanced mode', '/mode advanced')],
+    ]
+    return [lines.join('\n').replace(/  \/  (solo|reviewed)(?=\n)/, '') + '\n\n' + status, basic]
+  }
   const keys = [
     [btn('＋  New chat', '/new', 'primary'), btn('Sessions', '/sessions')],
     [
@@ -68,13 +112,14 @@ export function panel({ state, svc, mode, direct, paused, busy, heading }) {
     [btn('Usage', '/usage'), btn('Queue', '/queue'), btn('Health', '/health')],
     [btn('Session settings', '/settings'), btn('Help', '/help')],
   ]
+  keys.push([btn('Access', '/access'), btn('Simple mode', '/mode simple')])
   if (heading)
     return [
       [
         strong(heading),
         strong(name || 'New conversation'),
         '',
-        code(model) + '  /  ' + (open ? 'Inspection only' : access(mode)),
+        code(model) + '  /  ' + (open ? 'Inspection only' : sessionAccess),
         direct && svc?.workspace ? code(svc.workspace) : '',
         '',
         'Send a message to continue.',

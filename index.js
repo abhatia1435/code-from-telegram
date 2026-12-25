@@ -1,3 +1,4 @@
+import { bounded } from './permissions.js'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,7 +7,8 @@ import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bridge, sessions, InputError } from './bridge.js'
 import { exportFile, maxBytes } from './attachments.js'
-import { commandList } from './ui.js'
+import { usageNotifier } from './usage.js'
+import { commandList, basicCommands } from './ui.js'
 import { telegram, callbackMessage } from './telegram.js'
 import { accounts } from './accounts.js'
 import { compact } from './codex.js'
@@ -15,8 +17,9 @@ import { workflow } from './providers.js'
 import { runtime, verifyTelegram } from './runtime.js'
 
 const env = process.env
-const { home, token, owner, botId, group, workspace, mode, model, outbox } = runtime()
+const { home, token, owner, botId, group, workspace, mode: hostMode, model, outbox } = runtime()
 
+const mode = hostMode
 const base = 'https://api.telegram.org/'
 async function api(method, params = {}, signal = AbortSignal.timeout(45000)) {
   const response = await fetch(base + 'bot' + token + '/' + method, {
@@ -28,6 +31,7 @@ async function api(method, params = {}, signal = AbortSignal.timeout(45000)) {
   const data = await response.json()
   if (!data.ok)
     throw Object.assign(Error(method + ' failed (' + response.status + ')'), {
+      missing: /message to edit not found|message can't be edited/i.test(data.description || ''),
       unchanged: data.description?.includes('message is not modified'),
     })
   return data.result
@@ -49,6 +53,7 @@ async function download(name) {
 const { send, progress } = telegram(api)
 
 export async function run({ message, files, context, request, direct, ...turn }) {
+  const mode = bounded(hostMode, turn.permission)
   if (!turn.home) throw Error('Missing isolated home')
   if (turn.provider === 'opencode' && files.length)
     throw new InputError('Use Codex for attachments. OpenCode currently accepts text only.')
@@ -131,18 +136,26 @@ async function main() {
   await mkdir(join(home, 'codex'), { recursive: true, mode: 0o700 })
   const svc = accounts({
     openModel: env.OPENCODE_MODEL,
+    claudeModel: env.CLAUDE_OPENCODE_MODEL,
+    geminiModel: env.GEMINI_OPENCODE_MODEL,
     store,
     root: home,
     workspace,
     mode,
     model,
-    notify: (text) => api('sendMessage', { chat_id: owner, text }),
+    notify: usageNotifier(api, owner),
   })
   await svc.refresh()
-  await api('setMyCommands', {
-    commands: commandList,
-    scope: { type: 'chat', chat_id: owner },
-  }).catch(() => console.error('Command registration failed.'))
+  svc.setCommands = async (view) =>
+    api('setMyCommands', {
+      commands: view === 'advanced' ? commandList : basicCommands,
+      scope: { type: 'chat', chat_id: owner },
+    }).catch(() => console.error('Command registration failed.'))
+  const directState = store.read(svc.namespace() + '/' + owner + '/0')
+  const active = directState.list?.[directState.active - 1]
+  await svc.setCommands(
+    directState.views?.[active ? active.project || 'default' : directState.project || 'default'],
+  )
   const monitor = () => svc.monitor().catch(() => console.error('Usage check failed.'))
   setInterval(monitor, 300000)
   void monitor()

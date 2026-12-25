@@ -18,7 +18,7 @@ export function limits(data) {
           ? mins / 60 + 'h'
           : mins + 'm'
       : key
-    const left = Math.max(0, 100 - w.usedPercent)
+    const left = Math.min(100, Math.max(0, 100 - w.usedPercent))
     const reset = w.resetsAt
     const when = reset
       ? new Date(reset * 1000).toLocaleString('en-IN', {
@@ -29,40 +29,58 @@ export function limits(data) {
           minute: '2-digit',
         }) + ' UTC'
       : 'unknown'
-    return [{ key, left, reset, text: label + ' · ' + left + '% left · resets ' + when }]
+    return [
+      { key, left, reset, label, when, text: label + ' · ' + left + '% left · resets ' + when },
+    ]
   })
 }
 
-export async function alerts(rows, state, notify) {
-  for (const { key, left, reset, text } of rows) {
+export async function alerts(rows, state, notify, preferences = {}) {
+  const threshold = preferences.threshold ?? 10
+  for (const row of rows) {
+    const { key, left, reset, text } = row
     const prior = state[key]
-    const same = prior && prior.reset === reset
-    const level = left <= 5 ? 5 : left <= 10 ? 10 : 0
+    // Provider estimates can drift by seconds between reads. Keep the earliest
+    // recorded threshold until the previous window ends or a new one begins.
+    const same =
+      prior &&
+      (prior.reset === reset ||
+        (prior.reset &&
+          reset &&
+          (Math.abs(prior.reset - reset) < 60 ||
+            (prior.reset > Date.now() / 1000 && Math.abs(prior.reset - reset) < 900))))
+    const level = [5, 10, 25].find((n) => n <= threshold && left <= n) || 0
     if (level && (!same || !prior.level || level < prior.level)) {
-      await notify(
-        'Codex limit warning\n' +
-          text +
-          '\nUse /usage to check again. After reset, resend any unfinished request.',
-      )
-    } else if (left > 10 && prior?.level && (!same || !reset)) {
-      await notify('Codex capacity available again\n' + text + '\nYou can continue.')
+      await notify('Codex limit warning\n' + text, { ...row, low: true })
+    } else if (
+      preferences.recovery !== false &&
+      threshold &&
+      left > threshold &&
+      prior?.level &&
+      (!same || !reset)
+    ) {
+      await notify('Codex capacity available again\n' + text, { ...row, low: false })
     }
     state[key] = {
-      reset,
-      level: same && reset && prior.level ? Math.min(prior.level, level || 10) : level,
+      reset: same ? prior.reset : reset,
+      level:
+        threshold && same && reset && prior.level
+          ? Math.min(prior.level, level || prior.level)
+          : level,
     }
   }
 }
 
 export function services({ store, root, workspace, mode, model, notify, slot = 'main' }) {
   const configuredModel = model
-  let profile
+  let profile, plan
   let changing = false,
     checking
   const home = () => join(root, 'codex')
   const call = (method) => rpc(workspace, home(), (send) => send(method))
   async function refresh() {
     const { account } = await call('account/read')
+    plan = account?.planType
     profile = account?.email
       ? createHash('sha256').update(account.email.toLowerCase()).digest('hex')
       : undefined
@@ -76,17 +94,8 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
   async function check() {
     if (!profile || changing) return 'Sign in with /login in DM.'
     if (checking) return checking
-    const key = 'limits/' + (slot === 'main' ? '' : slot + '/') + profile
     checking = (async () => {
       const rows = limits(await call('account/rateLimits/read'))
-      const state = store.read(key)
-      try {
-        await alerts(rows, state, notify)
-      } catch {
-        console.error('Alert delivery failed. Start the bot in DM.')
-      } finally {
-        store.write(key, state)
-      }
       return rows.map((r) => r.text).join('\n') || 'No limits reported.'
     })()
     try {
@@ -99,6 +108,8 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
     home,
     workspace,
     check,
+    plan: () => plan,
+    usage: async () => (profile && !changing ? limits(await call('account/rateLimits/read')) : []),
     get model() {
       return model
     },

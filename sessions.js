@@ -33,9 +33,20 @@ export function route(session, svc) {
   const account = session.account || 'main'
   const identity = svc?.select?.(account)?.profile()
   const own = account === 'main' && identity === svc?.namespace?.()
+  const alias = provider === 'opencode' ? session.agent : undefined
+  const openModel = alias ? svc?.modelsByAgent?.[alias] : svc?.openModel
   const key =
     provider === 'codex'
       ? 'codex:' + account + (identity && !own ? ':' + identity : '')
-      : 'opencode:local'
-  return { provider, account, key, id: session.threads?.[key], workflow: session.workflow || 'solo' }
+      : alias
+        ? 'opencode:' + alias + ':' + openModel
+        : 'opencode:local'
+  return {
+    provider,
+    account,
+    key,
+    openModel,
+    id: session.threads?.[key],
+    workflow: session.workflow || 'solo',
+  }
 }

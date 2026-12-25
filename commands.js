@@ -90,7 +90,11 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
       ],
       back,
     )
-    const heading = query ? 'Search results' : cmd === 'archived' ? 'Archived chats' : 'Conversations'
+    const heading = query
+      ? 'Search results'
+      : cmd === 'archived'
+        ? 'Archived chats'
+        : 'Conversations'
     return reply(
       strong(heading) +
         '\n\n' +
@@ -112,7 +116,13 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
       cmd === 'desktop'
         ? { snapshot: await svc.snapshot(), name: 'Desktop conversation' }
         : { name: title(arg) || 'New conversation' }
-    if (cmd === 'new' && svc?.openModel && !svc.profile()) session.provider = 'opencode'
+    session.account = state.account
+    if (!state.account && cmd === 'new' && svc?.openModel && !svc.profile())
+      session.provider = 'opencode'
+    if (cmd === 'new' && state.provider) {
+      session.provider = state.provider
+      session.agent = state.agent
+    }
     session.model = state.model
     session.effort = state.effort
     state.active = list.push(session)
@@ -120,15 +130,24 @@ export async function manage({ cmd, arg, state, room, store, reply, svc, direct,
     return reply(...panel({ state, svc, mode, direct, heading: 'New chat' }))
   }
   if (cmd === 'model' || cmd === 'effort') {
-    if (current?.provider === 'opencode')
-      return reply('OpenCode uses ' + code(svc.openModel) + '. Change OPENCODE_MODEL on the host.', [
-        back,
-      ])
-    const models = await (svc.select?.(current?.account) || svc).models()
+    if ((current || state).provider === 'opencode')
+      return reply(
+        'OpenCode uses ' +
+          code(
+            (current || state).agent
+              ? svc.modelsByAgent?.[(current || state).agent]
+              : svc.openModel,
+          ) +
+          '. Change the model on the host.',
+        [back],
+      )
+    const models = await (svc.select?.((current || state).account) || svc).models()
     const target = current || state
-    const model = target.model || state.model || svc.model
+    const model = target.model || state.model || svc.select?.(target.account)?.model || svc.model
     const options =
-      cmd === 'model' ? models.map((m) => m.name) : models.find((m) => m.name === model)?.efforts || []
+      cmd === 'model'
+        ? models.map((m) => m.name)
+        : models.find((m) => m.name === model)?.efforts || []
     if (!options.includes(arg))
       return reply(
         strong(cmd === 'model' ? 'Choose a model' : 'Reasoning effort') +

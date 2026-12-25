@@ -8,7 +8,7 @@ import { promptSettings } from './install.js'
 
 // Never upload a working checkout. Only ship the runtime and build inputs.
 const modules =
-  'accounts agent attachments bridge codex commands index install providers runtime services sessions telegram ui'
+  'accounts agent permissions usage attachments bridge codex commands index install providers runtime services sessions telegram ui'
 export function prepare(dir) {
   for (const name of [
     'package.json',

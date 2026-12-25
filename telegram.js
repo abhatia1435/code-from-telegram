@@ -1,5 +1,18 @@
 import { btn, render, strong } from './ui.js'
 
+const scoped =
+  /^\/(?:mode|access|grant|inspect|fresh|archive|rename|delete|compact|worktree|project|queue|account|provider|workflow|model|effort|settings)\b/
+function bindButtons(keys, tag) {
+  if (!tag || !keys) return keys
+  return keys.map((row) =>
+    row.map((button) => {
+      if (!scoped.test(button.callback_data)) return button
+      const data = button.callback_data + '~' + tag
+      return { ...button, callback_data: Buffer.byteLength(data) <= 64 ? data : '/menu' }
+    }),
+  )
+}
+
 export function telegram(api) {
   async function send(m, value, keys, editId = m.editId) {
     const pages = render(value)
@@ -9,7 +22,10 @@ export function telegram(api) {
         chat_id: m.chat.id,
         link_preview_options: { is_disabled: true },
         ...page,
-        reply_markup: keys && index === pages.length - 1 ? { inline_keyboard: keys } : undefined,
+        reply_markup:
+          keys && index === pages.length - 1
+            ? { inline_keyboard: bindButtons(keys, m.sessionTag?.()) }
+            : undefined,
       }
       const post = () =>
         api('sendMessage', {
@@ -103,24 +119,29 @@ export function telegram(api) {
 }
 
 export function callbackMessage(q, owner, bot) {
+  const [data, tag, ...rest] = String(q.data).split('~')
+  if (rest.length || (tag !== undefined && !/^(?:none|[a-f0-9-]{12})$/.test(tag))) return
   if (
     q.from?.id !== owner ||
     q.from.is_bot ||
     q.message?.from?.id !== bot ||
-    !/^\/(?:accounts|account|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
-      q.data,
+    !/^\/(?:balance|tune|agents|mode|access|grant|setup|alerts|inspect|signin|signout|logout|browser|device|addaccount|accounts|account|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
+      data,
     )
   )
     return
   const { chat, message_id, message_thread_id, is_topic_message } = q.message
-  const action = /^\/(pick|stop|compact|login|dismiss)\b/.test(q.data)
+  const action = /^\/(pick|stop|compact|grant|balance|tune|browser|device|login|dismiss)\b/.test(
+    data,
+  )
   return {
     chat,
     message_id,
     message_thread_id,
     is_topic_message,
     from: q.from,
-    text: q.data,
+    text: data,
+    expectedSession: scoped.test(data) ? tag || 'expired' : undefined,
     editId: action ? undefined : message_id,
     callback: true,
   }

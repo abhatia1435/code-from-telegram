@@ -1,17 +1,26 @@
 import { join } from 'node:path'
 import { mkdir } from 'node:fs/promises'
+import { accountInfo, createMonitor } from './usage.js'
 import { services } from './services.js'
 import { btn, back, strong } from './ui.js'
 
 // Each named slot has its own Codex home. The legacy home remains "main".
 export function accounts(options, create = services) {
   const { store, root } = options
+  const models = {
+    opencode: options.openModel,
+    claude: options.claudeModel,
+    gemini: options.geminiModel,
+  }
+  for (const model of Object.values(models))
+    if (model && !/^[\w.-]+\/[\w./#:-]+$/.test(model))
+      throw Error('Expected an OpenCode provider/model ID')
   const slots = new Map()
   const scope = store.read('owner-scope')
   function namespace() {
     // Preserve the original room prefix even when a different login is selected.
     if (main.profile() && scope.id && main.profile() !== scope.id) return main.profile()
-    if (!scope.id && (main.profile() || anyLogin() || options.openModel)) {
+    if (!scope.id && (main.profile() || anyLogin() || Object.values(models).some(Boolean))) {
       scope.id = main.profile() || 'owner'
       store.write('owner-scope', { id: scope.id })
     }
@@ -27,7 +36,6 @@ export function accounts(options, create = services) {
           ...options,
           root: name === 'main' ? root : join(root, 'accounts', name),
           slot: name,
-          notify: (text) => options.notify(name + ' • ' + text),
         }),
       )
     return slots.get(name)
@@ -41,37 +49,130 @@ export function accounts(options, create = services) {
     return slot
   }
   async function dashboard(active, reply) {
-    const lines = await Promise.all(
-      [...slots].map(async ([name, s]) => {
-        const status = s.profile()
-          ? await s.check().catch(() => 'Usage temporarily unavailable')
-          : 'Signed out'
-        return strong(name + (active === name ? '  ✓' : '')) + '\n' + status
-      }),
+    const rows = await Promise.all(
+      [...slots].map(async ([name, s]) => ({ name, ...(await accountInfo(s)) })),
     )
-    lines.push(
-      '**OpenCode**\n' + (options.openModel || 'Not configured') + '\nUsage managed by its provider.',
+    const lines = rows.map(
+      ({ name, text }) =>
+        strong(name + (active === name && slots.get(name).profile() ? '  ✓' : '')) + '\n' + text,
     )
-    const keys = [...slots]
-      .filter(([, s]) => s.profile())
-      .map(([name]) => [btn('Use ' + name, '/account ' + name)])
+    const keys = rows.map(({ name, left }) => [
+      slots.get(name).profile()
+        ? btn(
+            name + ' · ' + (left === undefined ? 'limits unknown' : left + '% left'),
+            '/inspect ' + name,
+            active === name ? 'primary' : undefined,
+          )
+        : btn('Connect ' + name, '/signin ' + name),
+    ])
     return reply(
-      '**Accounts and usage**\n\n' +
-        lines.join('\n\n') +
-        '\n\nSelecting a login shares the next prompt and a brief excerpt of the last turn.\n\nAdd a login with /addaccount name browser.',
-      [...keys, [btn('Refresh', '/accounts')], back],
+      '**Codex · remaining**\n\n' + lines.join('\n\n') + '\n\nTap an account for reset times.',
+      [
+        ...keys,
+        [btn('Refresh', '/accounts'), btn('Add account', '/addaccount')],
+        [btn('Alert settings', '/alerts')],
+        back,
+      ],
     )
   }
+  async function inspect(name, reply) {
+    if (!slots.get(name)?.profile()) return dashboard(undefined, reply)
+    const { text } = await accountInfo(select(name), true)
+    return reply(
+      strong(name) +
+        '\n' +
+        text +
+        '\n\nSwitching sends the next prompt and a short excerpt of the last turn to this login. Existing threads stay separate.',
+      [
+        [btn('Use ' + name, '/account ' + name, 'primary'), btn('Refresh', '/inspect ' + name)],
+        [btn('Sign out', '/signout ' + name), btn('Accounts', '/accounts')],
+        back,
+      ],
+    )
+  }
+  const monitor = createMonitor(slots, store, options.notify)
+  async function showUsage(name = 'main', reply, direct) {
+    const { text } = await accountInfo(select(name), true, direct)
+    return reply(strong(direct ? name + ' · remaining' : 'Codex · remaining') + '\n\n' + text, [
+      [btn('Refresh', '/usage'), ...(direct ? [btn('Accounts', '/accounts')] : [])],
+      back,
+    ])
+  }
+  let namingUntil = 0
+  function signIn(name, reply) {
+    if (!/^[a-z][a-z0-9_-]{0,19}$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name))
+      return reply(
+        'Use a name starting with a lowercase letter, up to 20 letters, digits, underscores or hyphens. Try /addaccount again.',
+      )
+    if (slots.get(name)?.profile()) return inspect(name, reply)
+    return reply(
+      '**Connect ' +
+        name +
+        '**\n\nChoose Browser on the computer running the bot. Use a device code on a server if your workspace permits it.',
+      [[btn('Browser', '/browser ' + name), btn('Device code', '/device ' + name)], back],
+    )
+  }
+  function onboarding(cmd, arg, reply, plain) {
+    if (namingUntil && !cmd && plain) {
+      const expired = Date.now() >= namingUntil
+      namingUntil = 0
+      if (expired) return reply('Name request expired. Use /addaccount again.', [back])
+      return signIn(plain, reply)
+    }
+    if (cmd) namingUntil = 0
+    if (cmd === 'addaccount' && !arg) {
+      namingUntil = Date.now() + 120000
+      return reply(
+        '**Add a Codex login**\n\nSend a short name like work or personal within two minutes. Never send a password or token.',
+        [[btn('Cancel', '/accounts')]],
+      )
+    }
+    if (cmd === 'signin') return signIn(arg || 'main', reply)
+    if (cmd === 'signout' && slots.has(arg))
+      return reply('Sign out of ' + arg + ' on this host? Your conversations stay on disk.', [
+        [btn('Sign out ' + arg, '/logout ' + arg, 'danger'), btn('Cancel', '/accounts')],
+      ])
+    if (cmd === 'alerts' || cmd === 'tune') {
+      const prefs = store.read('usage-alerts')
+      if (['25', '10', '5', '0'].includes(arg)) prefs.threshold = Number(arg)
+      if (arg === 'reset') prefs.recovery = !prefs.recovery
+      store.write('usage-alerts', prefs)
+      const current = prefs.threshold ?? 10
+      return reply(
+        '**Usage alerts**\n\nOne silent message covers all accounts. Lower thresholds update the same message.',
+        [
+          [25, 10, 5, 0].map((n) =>
+            btn((current === n ? '✓ ' : '') + (n ? n + '%' : 'Off'), '/alerts ' + n),
+          ),
+          [btn('Reset alerts · ' + (prefs.recovery ? 'on' : 'off'), '/alerts reset')],
+          [btn('Accounts', '/accounts')],
+          back,
+        ],
+      )
+    }
+    if (cmd === 'setup')
+      return reply(
+        '**Connect an agent**\n\nYour Telegram account is paired. Choose a login or configure an agent on the host.',
+        [
+          [btn('ChatGPT · Codex', '/signin main'), btn('Add account', '/addaccount')],
+          [btn('Other agents', '/agents')],
+          [btn('Accounts', '/accounts'), btn('Host health', '/health')],
+        ],
+      )
+  }
   async function add(arg, reply) {
-    const [name, method = process.platform === 'win32' ? 'browser' : 'device', extra] = arg.split(/\s+/)
+    const [name, method = process.platform === 'win32' ? 'browser' : 'device', extra] =
+      arg.split(/\s+/)
     if (
       !/^[a-z][a-z0-9_-]{0,19}$/.test(name) ||
+      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name) ||
       name === 'main' ||
       extra ||
       !['browser', 'device'].includes(method)
     )
       return reply('Use /addaccount work browser or /addaccount personal device.')
-    if (changing || slots.get(name)?.profile()) return reply('That login is already connected or busy.')
+    if (changing || slots.get(name)?.profile())
+      return reply('That login is already connected or busy.')
     if (slots.size >= 8 && !slots.has(name))
       return reply('This installation supports eight Codex logins.')
     changing = true
@@ -91,9 +192,13 @@ export function accounts(options, create = services) {
       return main.model
     },
     openModel: options.openModel,
+    modelsByAgent: models,
     select,
     add,
     dashboard,
+    inspect,
+    onboarding,
+    showUsage,
     namespace,
     anyLogin,
     available: (name) => Boolean(slots.get(name)?.profile()),
@@ -104,9 +209,7 @@ export function accounts(options, create = services) {
       await Promise.allSettled([...slots.values()].slice(1).map((s) => s.refresh()))
       return Boolean(main.profile())
     },
-    async monitor() {
-      await Promise.allSettled([...slots.values()].filter((s) => s.profile()).map((s) => s.check()))
-    },
+    monitor,
     async logout(name, reply) {
       if (changing || !slots.has(name)) return reply('Choose a login from /accounts.')
       return select(name).switchAccount(false, reply)
