@@ -145,6 +145,8 @@ export async function manage({
       cmd === 'desktop'
         ? { snapshot: await svc.snapshot(), name: 'Desktop conversation' }
         : { name: title(arg) || 'New conversation' }
+    // A DM follows the selected project. Forum topics keep their pinned project.
+    if (direct && cmd === 'new' && current) state.project = current.project
     state.active = list.push(createSession(state, svc, session))
     save()
     return reply(...panel({ state, svc, mode, direct, heading: 'New chat' }))
@@ -235,6 +237,7 @@ export async function manage({
   } else {
     if (item.archived && cmd !== 'restore') return reply('Use /restore ' + n)
     item.archived = false
+    if (direct) state.project = item.project
     state.active = n
   }
   save()

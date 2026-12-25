@@ -741,3 +741,17 @@ test('project picker resumes an existing chat but skips archived chats', async (
   await msg('/project demo', 0)
   assert.equal(store.read('p/1/0').active, 3)
 })
+
+test('a private session switch carries the selected project and only its notes into a new chat', async (t) => {
+  const { msg, store, turns, repo } = setup(t)
+  await msg('/project demo', 0)
+  await msg('/remember Demo only', 0)
+  await msg('/project default', 0)
+  await msg('/remember Default only', 0)
+  await msg('/use 1', 0)
+  await msg('/new Follow up', 0)
+  await msg('What is next?', 0)
+  assert.equal(turns.at(-1).workspace, repo)
+  assert.deepEqual(turns.at(-1).context.projectNotes, ['Demo only'])
+  assert.equal(store.read('p/1/0').project, 'demo')
+})
