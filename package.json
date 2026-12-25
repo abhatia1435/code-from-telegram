@@ -12,11 +12,16 @@
   "dependencies": {
     "@openai/codex": "0.153.4"
   },
-  "description": "Self-hosted Telegram bot for OpenAI Codex CLI and OpenCode. Run coding tasks, switch sessions and share files from your phone.",
+  "description": "Self-hosted Telegram bot for OpenAI Codex CLI and OpenCode. Run coding tasks, switch sessions, review changes and track usage from your phone.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dns-utilities/code-from-telegram.git"
+    "url": "git+https://github.com/abhatia1435/code-from-telegram.git"
   },
   "version": "0.2.0",
-  "license": "MIT"
+  "license": "MIT",
+  "author": "abhatia1435",
+  "homepage": "https://github.com/abhatia1435/code-from-telegram#readme",
+  "bugs": {
+    "url": "https://github.com/abhatia1435/code-from-telegram/issues"
+  }
 }

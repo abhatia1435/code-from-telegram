@@ -1,156 +1,149 @@
-# Code from Telegram
-
-Code from Telegram is a self-hosted Telegram bot for OpenAI Codex CLI and OpenCode. Both agents run on your computer or server. From your phone, you can send a screenshot of a failing test, ask Codex to trace the failure, and review its answer in the same chat.
-
-The bot saves each coding session between restarts. You can use it in a private chat or one Telegram group. Only the Telegram user ID you configure can give it instructions.
-
-<p>
-  <img src="menu.png" width="322" alt="Telegram control panel with session, model, workspace and access settings">
-  <img src="choices.png" width="307" alt="Codex task summary, a copyable test command and two follow-up buttons">
+<p align="center">
+  <img src=".github/assets/intro.png" width="100%" alt="Code from Telegram, a self-hosted Telegram bot for Codex CLI and OpenCode">
 </p>
 
-These Telegram screenshots use a sample project. Send `/menu` to switch chats, change models or check usage. During a task, tap the activity summary to expand it. If Codex offers choices, tap one or type your own reply.
+# Code from Telegram
 
-## Example: switch between coding sessions
+Run **OpenAI Codex CLI** and **OpenCode** from Telegram. The bot runs on your computer or server, where your repository lives. Send a screenshot of a failing test from your phone, ask Codex to trace the failure and come back to the same conversation later.
 
-Send these messages one at a time in a private chat with your bot.
+[![Tests](https://github.com/abhatia1435/code-from-telegram/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/abhatia1435/code-from-telegram/actions/workflows/test.yml)
+[![License](https://img.shields.io/badge/license-MIT-16806b)](LICENSE)
+
+[Get started](#get-started) · [Try a task](#try-a-task) · [Commands](#telegram-commands) · [Contribute](#contributing)
+
+## Try a task
+
+Open your bot in Telegram and send these messages one at a time. Try this in a checkout of Code from Telegram, or replace the question with one about your project.
 
 ```text
-/new Tests
-How do I run just the session tests in this repository?
-/new Release
-Summarize the latest commit and list the files it changed.
+/new Test coverage
+Read bridge.test.js. Which tests cover interrupted tasks?
+```
+
+While you're working on another question, start a second conversation.
+
+```text
+/new Release notes
+Summarize the last commit in plain English.
 /sessions
 ```
 
-Tap **Tests** and ask `What edge cases are missing?` Codex resumes the first conversation. Each session keeps its own history. Both sessions see the same files.
+Tap **Test coverage** and ask `What case would you add next?` The bot resumes the first conversation. **Sessions share the working directory.** An edit in one conversation changes what the other can see.
 
-## Set up the Telegram bot
+<p align="center">
+  <img src="choices.png" width="307" alt="Example Telegram reply with a test result, a copyable command and follow-up buttons">
+</p>
 
-Create a dedicated bot with [BotFather](https://t.me/BotFather) using `/newbot`. Have its token ready. For Codex, you also need a ChatGPT account with Codex access. Keep the token out of chat. Only one running bot can poll a token. Use a second token to try another host while the first is online.
+The bot updates one progress message as it works. Tap the activity summary to expand it, then choose a follow-up or type a reply.
 
-Download and extract the source ZIP or clone [the repository](https://github.com/dns-utilities/code-from-telegram). Choose one host. Run commands from the extracted folder. The wizard hides the token, checks the bot identity and rejects active webhooks. Enter your numeric Telegram user ID or press Enter to get a private pairing link. Open the link, tap Start and confirm your ID in the terminal within three minutes. Pairing reads pending updates, so use it only with a new bot. Enter an existing project's full path or press Enter for an empty workspace. The wizard starts Codex with read-only access.
+## Get started
+
+1. Create a dedicated bot with [BotFather](https://t.me/BotFather) using `/newbot`. Keep its token on the host. For Codex, use a ChatGPT account with Codex access.
+2. [Download the source ZIP](https://github.com/abhatia1435/code-from-telegram/archive/refs/heads/main.zip) and extract it, or clone the repo.
+
+   ```sh
+   git clone https://github.com/abhatia1435/code-from-telegram.git
+   cd code-from-telegram
+   ```
+
+3. Choose **one** host below. The setup wizard asks for your bot token and numeric Telegram user ID. With a new bot you can press Enter instead of entering an ID. Open the pairing link, tap **Start** and confirm your ID on the host within three minutes. Pairing reads pending updates, so use a fresh bot.
+4. In a private chat, send `/setup`. Choose **ChatGPT · Codex**, then **Browser** on your computer or **Device code** on a remote host. Send `/health` to check the connection. If your workspace blocks device codes, see [Codex authentication](https://developers.openai.com/codex/auth/).
 
 ### Windows
 
-Double-click **setup.cmd** on Windows 10 or 11. Setup downloads a verified copy of Node 24, installs the pinned dependencies and starts the **Code from Telegram** task at sign-in. Keep the computer awake. If Git is missing, setup offers to install it through WinGet. If Windows blocks a downloaded script, review the source and unblock the trusted ZIP in Properties before extracting it again.
+Double-click **setup.cmd** on Windows 10 or 11. Select an existing project by entering its full path. Press Enter for an empty workspace. The installer downloads a verified copy of Node.js 24 and creates a **Code from Telegram** scheduled task that runs at sign-in. Keep the PC awake.
 
-To check dependencies without a token or a new task, run `.\setup.ps1 -Check`. For a foreground installation use `.\setup.ps1` instead of the launcher. To run it again, open PowerShell in `$HOME\.code-from-telegram\app` and run `.\runtime\node.exe --import ./host.js index.js`.
+Run `.\setup.ps1 -Check` in PowerShell to check prerequisites without installing the bot. For a foreground installation run `.\setup.ps1`.
 
 ### Linux
 
-Run `bash setup.sh` as an ordinary user on a recent x64 or ARM64 Linux host with Bash, Git, curl, tar, xz, sha256sum and a systemd user session. Setup installs a private copy of Node 24 and starts `code-from-telegram.service`. Run `loginctl enable-linger` if the service should start before login and stay up after logout.
+Run `bash setup.sh` as an ordinary user on x64 or ARM64 Linux. You need Bash, Git, curl, tar, xz, sha256sum and a systemd user session. The installer adds its own Node.js runtime.
 
-Check the service with `systemctl --user status code-from-telegram`. Logs are available with `journalctl --user -u code-from-telegram`. Use `bash setup.sh --check` for a temporary smoke test or `bash setup.sh --foreground` when systemd is unavailable. To resume a foreground install, set `CFT_HOME` to the data directory, change to `$CFT_HOME/app` and run `./bin/node index.js`.
+```sh
+systemctl --user status code-from-telegram
+journalctl --user -u code-from-telegram -f
+```
+
+Use `loginctl enable-linger` for startup before login. Use `bash setup.sh --check` for a temporary check or `bash setup.sh --foreground` without systemd.
 
 ### Railway
 
-Run `node deploy-railway.js` from a computer with Node 24.2 or newer and a signed-in [Railway CLI](https://docs.railway.com/cli). Use `railway login` first. The wizard asks before it creates a billable project. Choose your Railway workspace if prompted. To check the deployment files and CLI without creating resources, run `node deploy-railway.js --check`.
+Install Node.js 24.2 or newer and the [Railway CLI](https://docs.railway.com/cli). Run `railway login` and `node deploy-railway.js --check` first. The check does not create resources.
 
-The wizard uploads only the app and build files. It never includes the local data directory. It creates one worker, sets `TELEGRAM_OWNER_ID` and `TELEGRAM_BOT_TOKEN` through standard input and mounts a [persistent volume](https://docs.railway.com/volumes) at `/data`. The worker polls Telegram without a public domain. Check for `Polling @your_bot` in the deployment logs. If setup stops early, inspect the project before retrying. Each run creates a new project.
+Run `node deploy-railway.js` to create a **billable Railway project**. The wizard asks before provisioning a worker with a [persistent volume](https://docs.railway.com/volumes) at `/data`. Each run creates a new project. Check the dashboard before retrying a failed setup.
 
-The Railway worker cannot use files on your PC. Put a separate copy of your project under `/data/bridge/workspace` through a Railway shell. Set `WORKSPACE` to the project directory in the service variables. Use Railway backups before changing hosts. Sign in to Codex on each host separately.
+The wizard uploads the application and build files. Your PC's repositories, logins and sessions stay on your PC. Put a checkout on the volume, set `WORKSPACE` to its absolute path and sign in on the new host. Keep one replica and one active poller per bot token. A public domain is unnecessary.
 
-### First conversation
+### Manual installation
 
-Send `/setup` privately. Tap **ChatGPT · Codex**, then **Browser** on the bot PC or **Device code** on a headless host. Sign in and check `/health`. For a second login, open **Accounts**, tap **Add account**, send a short name and choose a sign-in method. Sign in separately on each host.
+For macOS or a custom service, install Git and Node.js 24.2 or newer. Run `npm ci`. Copy [`.env.example`](.env.example) to `~/.code-from-telegram/.env`, restrict the file to your OS account and set your token, owner ID and workspace. Start with `npm start`.
 
-### Everyday controls
+## Access and privacy
 
-New conversations use **Simple mode** by default. Open `/menu` to choose an agent, switch conversations, check usage or change reasoning. **Advanced mode** adds workflow selection and queue management. Use `/mode simple` for direct requests and `/mode advanced` to restore saved workflows. Existing reviewed conversations keep their workflow until you switch. This choice applies to this chat or topic.
-
-Use `/access` in a private conversation to choose **Read only**, **Workspace** or **Ask me** within the host's `ACCESS` setting. Ask me pauses the task before execution. Allow workspace access once, run read-only or deny it within two minutes. Approval covers the whole task. Opening another command or restarting cancels the pending request. Full access requires `ACCESS=danger-full-access` on the host. Returning to full access from a lower setting also requires confirmation in Telegram. Groups follow host policy.
-
-### Installation and storage
-
-One process reads Telegram updates, writes the local queue and runs agents on that host. Running two copies against the same token can interrupt message delivery. Keep one replica and stop the old host before switching. A fresh install starts with empty sessions. It does not move existing conversations, repositories or account credentials.
-
-The launchers share the same setup checks and bot process. Each host keeps its own SQLite database, Codex logins and `outbox/` under `~/.code-from-telegram` or `/data/bridge` on Railway. Local setup stores settings in `.env` there and installs a separate copy of the app under `app/`. Editing the downloaded source will not update this copy. Stop the service and back up the data directory before upgrading. Rerunning a local installer leaves existing settings and services untouched.
-
-For manual installs, including macOS, use Git and Node 24.2 or newer. Run `npm ci`, copy `.env.example` to `~/.code-from-telegram/.env`, restrict access to your user and fill in the settings. Run `npm start` under a supervisor. Older source installations keep their original workspace and checkout-relative outbox. Setting `CFT_HOME` to an absolute path selects a separate data directory.
-
-### Choose a project and access level
-
-To work on another repository, edit `~/.code-from-telegram/.env` and restart the bot.
+Only your Telegram user ID can issue commands or use buttons. The installer starts in **read-only** mode. To let Codex edit a project, change the host settings and restart the bot.
 
 ```dotenv
 WORKSPACE=/absolute/path/to/your/project
-ACCESS=read-only
+ACCESS=workspace-write
 ```
 
-Set `ACCESS=workspace-write` to let Codex change files. **Codex can run commands without individual confirmation.** Start with a repository you can restore. Keep credentials out of the workspace and treat files and quoted messages as untrusted input.
+Use `/access` in a private chat to restrict the current session. **Ask me** requests approval for the entire task. Once approved, Codex can run commands without asking about each one. The approval expires after two minutes. Full access requires `ACCESS=danger-full-access` on the host. This gives the agent the permissions of the OS account running the bot.
 
-If your workspace blocks device codes, check the [Codex sign-in options](https://developers.openai.com/codex/auth/).
+Keep secrets outside the workspace. Treat attachments and quoted messages as untrusted. Prompts and selected context go to the configured provider. Check your project's data-sharing rules before using a second provider.
 
-### Use a group
+**Groups.** Add the bot to one group and send `/connect@YourBotUsername`. Mention it or reply to a message with `/ask` and a question. Group members can see the replies. Each forum topic has a separate session list. See [Telegram's bot privacy settings](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get).
 
-Add the bot to one group and send `/connect@YourBotUsername` as yourself. Mention the bot, reply to it, or reply to a message with `/ask` and a question. Telegram's [privacy settings](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get) affect which messages a bot receives.
+## Agents and reviews
 
-Only your Telegram ID can start work or use the buttons. Everyone in the group can see the replies. Each chat and forum topic has a separate list of sessions.
+| Agent | Setup | What it can do |
+| --- | --- | --- |
+| Codex CLI | Use `/setup` and sign in. | Inspect files, read attachments and make changes within the host's access limit. |
+| OpenCode | Install [OpenCode](https://opencode.ai/docs/) under the bot's OS account. Sign in and set `OPENCODE_MODEL=provider/model` using a name from `opencode models`. | Answer text questions and inspect code. The bot blocks edits and shell commands for this provider. |
+| Claude or Gemini through OpenCode | Set `CLAUDE_OPENCODE_MODEL` or `GEMINI_OPENCODE_MODEL` to a configured OpenCode model ID. | Use the same inspection permissions and provider billing as OpenCode. |
 
-## Accounts, agents and reviews
+Restart after changing host settings. Set `OPENCODE_BIN` if the executable is outside PATH. The public version uses OpenCode for Claude and Gemini.
 
-The account picker shows both usage windows. Each button shows the lower remaining percentage. Tap a name to refresh its limits and see the reset times before selecting **Use**. A missing reading means capacity is unknown.
-
-The bot checks after tasks and every five minutes. At 10% and 5% remaining it updates one silent private message across accounts. Reset notices start off. Use `/alerts` to start at 25%, 10% or 5%, turn warnings off, or enable reset updates. The bot never switches logins or retries unfinished tasks on its own.
-
-Existing sessions keep their numbers and Codex threads. Your original login is called `main`. Back up the bot's data directory while the bot is stopped before upgrading.
-
-| Command | What it does |
-| --- | --- |
-| `/accounts` | Compare logins and select one in private chat. |
-| `/addaccount work browser` | Sign in to a separate Codex home. Use `device` on a headless host if your workspace permits it. |
-| `/account work`, `/account main` | Choose a Codex login for the active private session. Switching is manual. |
-| `/logout work` | Sign out of the named login. Plain `/logout` signs out of `main`. |
-| `/provider` | Choose Codex, OpenCode, Claude or Gemini. Each selection resumes its own thread. |
-| `/workflow reviewed`, `/workflow solo` | Ask the other agent for an independent review or turn reviews off. Solo is the default. |
-
-Claude and Gemini use the [OpenCode provider configuration](https://opencode.ai/docs/providers/). Set `CLAUDE_OPENCODE_MODEL` and `GEMINI_OPENCODE_MODEL` to authorized provider/model IDs from `opencode models` on this host. These choices use OpenCode for text and code inspection. They do not use native Claude Code or Gemini CLI subscriptions. Check provider billing before sending a prompt. Leave either variable empty to disable that choice.
-
-To enable [OpenCode](https://opencode.ai/docs/), install the CLI on the host, sign in as the user running the bot and choose a model from `opencode models`. Set `OPENCODE_MODEL=provider/model` in the bot's environment and restart. Set `OPENCODE_BIN` if the executable is outside PATH. Tested with OpenCode 2.4.2. OpenCode uses its host credentials and provider billing. Check its limits with that provider.
-
-OpenCode accepts text and can inspect files. Its tool permissions block edits and shell commands. These permissions do not provide OS isolation. Use Codex for edits, tests and attachments.
-
-Switching agents or logins can send the new agent an excerpt of the previous request and answer. Reviewed mode sends the request, answer and available code excerpts to the other provider. It can include earlier changes in the same files. Check your data sharing rules first. A review covers up to ten reported source files and 18,000 characters of code. When no source is available, the bot labels the review as answer only. The reviewer does not run tests. Both calls can count against usage limits.
+**Simple mode** starts with one agent. Open `/mode` and choose **Advanced** to manage the queue or enable `/workflow reviewed`. The other provider receives the request, answer and available source excerpts for an independent review. A review can include earlier edits in the same files. It covers up to ten reported files and 18,000 characters. When no source is available, the bot labels the review as answer only. Both calls may count against your usage.
 
 ## Telegram commands
 
-| Command | What it does |
+| Task | Commands |
 | --- | --- |
-| `/help`, `/ask question` | See available commands or send a request. |
-| `/new [name]`, `/sessions`, `/use 2` | Start a conversation, list sessions or switch by number. |
-| `/rename name`, `/search words` | Rename a session or search titles, requests and replies. |
-| `/archive`, `/archived`, `/restore 2` | Hide a session, list archived sessions or restore one. |
-| `/delete 2` | Ask for confirmation before removing the session and search history. Codex keeps its own records. |
-| `/model`, `/effort`, `/compact` | Choose a model, adjust reasoning effort or compact the current thread. |
-| `/status`, `/usage`, `/health` | Check the session, remaining Codex limits or host resources. Reset times use UTC. |
-| `/queue`, `/queue clear`, `/stop` | List jobs, remove waiting jobs or interrupt the current task. Stopping a task leaves any changes in place. |
-| `/download report.pdf` | Send a file from the bot's `outbox/` directory in a private chat. |
-| `/desktop` | Start a private session from a saved desktop conversation. |
-| `/disconnect`, `/logout` | Unlink the group or sign out of Codex from a private chat. |
+| Open the controls | `/menu` · `/help` · `/mode` · `/access` |
+| Start or resume a conversation | `/new Tests` · `/sessions` · `/use 2` · `/search words` |
+| Organize conversations | `/rename Tests` · `/archive` · `/archived` · `/restore 2` |
+| Choose an agent and model | `/provider` · `/model` · `/effort` · `/compact` |
+| Request a review or return to one agent | `/workflow reviewed` · `/workflow solo` |
+| Check the host and Codex limits | `/status` · `/health` · `/usage` · `/alerts` |
+| Manage Codex accounts in private | `/accounts` · `/addaccount work browser` · `/account work` · `/logout work` |
+| Manage pending work | `/queue` · `/stop` · `/queue clear` · `/queue resume` |
+| Send a file from the outbox in private | `/download report.pdf` |
+| Use a group | `/connect` · `/ask question` · `/disconnect` |
 
-Attach an image, text file, PDF, DOCX or XLSX file up to 12 MiB. The host needs tools that can read the document. For optional voice transcription, install `faster-whisper` in a Python environment and set `WHISPER_PYTHON` to that environment's Python executable.
+**Accounts.** Your first Codex login is called `main`. Use `/addaccount work device` on a remote server. Each login has a separate Codex home. The account picker shows the lower remaining percentage across usage windows. Tap an account to check its reset times in UTC before switching. A short excerpt of the last turn can follow you across agents or logins.
+
+**Alerts.** By default, the bot updates a single silent private message at 10% and 5% remaining. Reset notices are optional. Use `/alerts` to change the threshold or turn warnings off. Account switching and retries are manual.
+
+**Files.** Attach an image, text file, PDF, DOCX or XLSX file up to 12 MiB. Document support depends on the tools installed on your host. For voice transcription, install `faster-whisper` and set `WHISPER_PYTHON` to that environment's Python executable.
 
 ## How it works
 
-1. `index.js` polls Telegram over HTTPS. The host needs no public web server.
-2. `bridge.js` checks the sender, finds the active session and queues the request in SQLite. One job runs at a time. The queue holds up to 20 jobs.
-3. `providers.js` runs the selected agent and starts a separate reviewer when requested. `telegram.js` edits a progress message as the job runs and replaces it with the answer.
-4. `ui.js` formats code blocks, paths and activity summaries using Telegram message entities. Choice buttons expire after 30 minutes or when you continue the conversation.
-5. `codex.js` and `services.js` handle sign-in, models, compaction and usage. `usage.js` combines alerts into one private message.
+`index.js` polls Telegram over HTTPS. `bridge.js` checks the sender and routes the request to a session. SQLite stores the queue and history. `providers.js` starts the selected CLI and, when requested, a separate reviewer. `telegram.js` updates the progress message and delivers the answer.
 
-The bot holds incoming requests older than 30 minutes for you to resend. After a restart, check for partial changes before sending `/queue resume` in a private chat. The bot skips the interrupted job and continues with waiting jobs.
+The queue holds up to 20 jobs and runs one at a time. After an interruption, inspect the working directory before sending `/queue resume` in private. The bot skips the interrupted job and continues with waiting jobs. Stopping a task leaves any edits in place.
 
-## Local data
+### Storage and upgrades
 
-The bot stores its settings, queue, search history and Codex credentials under `~/.code-from-telegram/`. Protect this directory. The files are unencrypted. Signing out leaves previous conversations on disk. The bot uses a separate Codex home from the desktop app, but both processes can work on the same files.
+Local installations keep the database, settings and credentials under `~/.code-from-telegram/`. Railway uses `/data/bridge`. Protect these unencrypted files. Stop the service and back up the directory before upgrading. The installers keep a separate copy of the application under `app/` and leave existing installations untouched.
 
-To copy one desktop conversation, run `node snapshot.js` from the checkout inside that Codex conversation. Review `~/.code-from-telegram/desktop.json` before using `/desktop`. The snapshot contains up to 20 recent text messages. It does not sync subsequent edits.
+To import one desktop conversation, run `node snapshot.js` from the checkout in that Codex session. Review `~/.code-from-telegram/desktop.json` before using `/desktop`. The snapshot includes up to 20 recent text messages. Later changes stay separate.
 
-## Development
+## Contributing
 
-Run `npm test` from the checkout. The tests use temporary storage and require no Telegram token or signed-in ChatGPT account. When reporting an issue, include your OS, Node version and steps to reproduce it. Remove tokens, sign-in codes and private chat content.
+Built and maintained by [@abhatia1435](https://github.com/abhatia1435). [Browse the commit history](https://github.com/abhatia1435/code-from-telegram/commits/main/) or [report a bug](https://github.com/abhatia1435/code-from-telegram/issues/new).
+
+Run `npm ci` and `npm test` with Node.js 24.2 or newer. Tests use temporary storage and run without a Telegram token or a ChatGPT login. For fixes, include a regression test and describe the behavior you verified. Remove tokens, login codes and private chat details from reports and screenshots.
 
 ## License
 
-[MIT License](LICENSE).
+[MIT](LICENSE)
