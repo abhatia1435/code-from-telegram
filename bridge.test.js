@@ -439,7 +439,7 @@ test('progress edits one message and preserves topic', async () => {
 })
 
 import { exportFile } from './attachments.js'
-import { linkSync, writeFileSync } from 'node:fs'
+import { linkSync, symlinkSync, writeFileSync } from 'node:fs'
 test('private outbox rejects traversal, linked files, unsupported types and groups', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'outbox-'))
   t.after(() => rmSync(dir, { recursive: true }))
@@ -448,6 +448,11 @@ test('private outbox rejects traversal, linked files, unsupported types and grou
   assert.equal(await (await exportFile(dir, 'report.txt')).text(), 'ok')
   await assert.rejects(exportFile(dir, '../report.txt'))
   await assert.rejects(exportFile(dir, '.env'))
+  const linked = join(dir, 'alias')
+  symlinkSync(dir, linked, 'junction')
+  await assert.rejects(exportFile(linked, 'report.txt'))
+  if (process.platform === 'win32')
+    assert.equal(await (await exportFile(dir.toUpperCase(), 'report.txt')).text(), 'ok')
   linkSync(path, join(dir, 'copy.txt'))
   await assert.rejects(exportFile(dir, 'copy.txt'))
   const files = []

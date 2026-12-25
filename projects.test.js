@@ -10,7 +10,7 @@ import { telegram, callbackMessage } from './telegram.js'
 import { taskQueue } from './task-queue.js'
 
 function setup(t, mode) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'topics-')))
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'topics-')))
   const workspace = join(root, 'projects'),
     repo = join(workspace, 'demo')
   mkdirSync(repo, { recursive: true })

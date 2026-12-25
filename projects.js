@@ -36,8 +36,8 @@ export function projects(
   }
   function directory(name) {
     if (!paths.has(name)) throw Error('Unknown project')
-    const base = realpathSync(workspace)
-    const path = realpathSync(resolve(base, paths.get(name)))
+    const base = realpathSync.native(workspace)
+    const path = realpathSync.native(resolve(base, paths.get(name)))
     const rel = relative(base, path)
     const outside = isAbsolute(rel) || rel.startsWith('..')
     const allowed =
@@ -51,7 +51,7 @@ export function projects(
     async isolate(name) {
       const cwd = directory(name)
       const top = (await git(cwd, 'rev-parse', '--show-toplevel')).stdout.trim()
-      if (realpathSync(top) !== cwd) throw Error('Choose a repository root')
+      if (realpathSync.native(top) !== cwd) throw Error('Choose a repository root')
       const id = randomUUID().slice(0, 12)
       const path = join(root, id, name)
       const branch = 'telegram/' + id

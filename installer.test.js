@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { rm } from 'node:fs/promises'
+import { rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -245,7 +245,7 @@ test('configured GitHub repositories appear in the project picker without overwr
   const start = async () => {
     const { projects } = await import('./projects.js')
     assert.equal(env.CFT_GITHUB_TOKEN, undefined)
-    assert.equal(projects(join(root, 'workspace'), env.PROJECTS).directory('demo'), folder)
+    assert.equal(projects(join(root, 'workspace'), env.PROJECTS).directory('demo'), await realpath(folder))
   }
   await boot(env, start, clone)
   writeFileSync(join(folder, 'local.txt'), 'unsaved')

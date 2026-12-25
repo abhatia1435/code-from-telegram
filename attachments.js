@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { readdir, writeFile, unlink, rmdir, lstat, readFile, realpath } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path'
@@ -18,7 +19,9 @@ export async function exportFile(outbox, name) {
     !info.isFile() ||
     info.nlink !== 1 ||
     info.size > maxBytes ||
-    dirname(await realpath(path)) !== resolve(outbox)
+    // Reject linked directories, then compare the native paths on both sides (Windows 8.3 aliases).
+    realpathSync(outbox) !== resolve(outbox) ||
+    dirname(await realpath(path)) !== (await realpath(outbox))
   ) {
     throw Error('Invalid export')
   }
