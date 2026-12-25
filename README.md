@@ -4,7 +4,9 @@
 
 # Code from Telegram
 
-Run **OpenAI Codex**, **OpenCode**, **Claude Code** and **Gemini** from Telegram. The bot runs on your computer or server, where your repository lives. Send a screenshot of a failing test from your phone, ask Codex to trace the failure and come back to the same conversation later.
+**Code from Telegram** is a self-hosted Telegram bot for **OpenAI Codex**, **OpenCode**, **Claude Code** and **Gemini**. Send a screenshot of a bug from your phone, ask Codex to fix it on a separate Git branch and read the test results in the same chat.
+
+Run the bot on Windows, Linux or Railway. With a server or Railway worker, your laptop can stay off. Give each project its own Telegram topic, or keep everything in a private chat and switch with `/sessions`.
 
 [![Tests](https://github.com/abhatia1435/code-from-telegram/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/abhatia1435/code-from-telegram/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-MIT-16806b)](LICENSE)
@@ -31,10 +33,12 @@ Summarize the last commit in plain English.
 Tap **Test coverage** and ask `What case would you add next?` The bot resumes the first conversation. Chats in the same directory see each other’s edits. Use `/worktree` to start from the last commit in a separate folder.
 
 <p align="center">
-  <img src="choices.png" width="307" alt="Example Telegram reply with a test result, a copyable command and follow-up buttons">
+  <img src=".github/assets/telegram-controls.png" width="386" alt="Telegram usage alert for five Codex accounts above the Simple menu with buttons for sessions, agents, models and access">
+  <br>
+  <sub>Account limits and the Simple menu. Screenshot edited with AI to hide account and project names.</sub>
 </p>
 
-The bot updates one progress message as it works. Tap the activity summary to expand it, then choose a follow-up or type a reply.
+Tap **Accounts** to check when a limit resets. Tap **Sessions** to resume a task. For a second opinion, open **Advanced mode** and choose a reviewer. The bot updates one progress message as it works.
 
 ## Get started
 
@@ -110,6 +114,8 @@ Keep secrets outside the workspace. Treat attachments and quoted messages as unt
 | Claude Code | Install the Claude CLI and sign in on the host. Set `CLAUDE_BIN` if needed. | Answer questions and inspect files with read, glob and grep tools. |
 | Gemini | Sign in to Antigravity CLI (`agy`) and set `GEMINI_BACKEND=agy`, or use `GEMINI_BACKEND=gemini` with an authenticated Gemini CLI. | Answer text questions and inspect code. The available sign-in methods depend on your Google account. |
 | Claude or Gemini through OpenCode | Set `CLAUDE_OPENCODE_MODEL` or `GEMINI_OPENCODE_MODEL` to a configured OpenCode model ID. | Use the same inspection permissions and provider billing as OpenCode. |
+
+For an OpenCode model that needs no key, check `opencode models` for a free option. Availability changes. Check the provider’s data policy before sending private code.
 
 Restart after changing host settings. Set `OPENCODE_BIN` if the executable is outside PATH. Use `/provider` to switch agents. Each agent keeps a separate thread. The Railway image includes Codex, OpenCode, Claude Code and Antigravity.
 
