@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/project-in-your-pocket.png" width="100%" alt="Code from Telegram. Your projects. In your pocket. A phone showing an illustrative coding task.">
+  <img src=".github/assets/code-from-telegram.png" width="100%" alt="Code from Telegram. Run your coding agents without opening your laptop. A friendly blue bot beside a Telegram chat bubble.">
 </p>
 
 # Code from Telegram
