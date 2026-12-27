@@ -423,13 +423,15 @@ test('Codex threshold alerts deduplicate, reset and ignore unrelated buckets', a
   const sent = [],
     state = {}
   for (const [usedPercent, resetsAt] of [
-    [89, 100],
-    [90, 100],
-    [91, 100],
-    [95, 100],
+    [19, 100],
+    [20, 100],
+    [21, 100],
+    [40, 100],
+    [60, 100],
+    [80, 100],
     [97, 100],
     [0, 200],
-    [96, 200],
+    [20, 200],
   ]) {
     const rows = limits({
       rateLimitsByLimitId: {
@@ -439,11 +441,12 @@ test('Codex threshold alerts deduplicate, reset and ignore unrelated buckets', a
     })
     await alerts(rows, state, (s) => sent.push(s))
   }
-  assert.equal(sent.length, 4)
-  assert.match(sent[0], /5h · 10% left .*UTC/)
-  assert.match(sent[1], /5% left/)
-  assert.match(sent[2], /available again/)
-  assert.match(sent[3], /4% left/)
+  assert.equal(sent.length, 5)
+  assert.match(sent[0], /5h · 80% left .*UTC/)
+  assert.match(sent[1], /60% left/)
+  assert.match(sent[2], /40% left/)
+  assert.match(sent[3], /20% left/)
+  assert.match(sent[4], /80% left/)
 })
 test('callback identity and command restrictions', () => {
   const q = {

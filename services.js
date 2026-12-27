@@ -30,16 +30,20 @@ export function limits(data) {
         }) + ' UTC'
       : 'unknown'
     return [
-      { key, left, reset, label, when, text: label + ' · ' + left + '% left · resets ' + when },
+      { key, left, reset, label, when, windowMinutes: mins, text: label + ' · ' + left + '% left · resets ' + when },
     ]
   })
 }
 
 export async function alerts(rows, state, notify, preferences = {}) {
-  const threshold = preferences.threshold ?? 10
+  if (preferences.enabled === false) return
   for (const row of rows) {
     const { key, left, reset, text } = row
-    const prior = state[key]
+    if (!Number.isFinite(left)) continue
+    const minutes = row.windowMinutes ?? (row.label === '7d' || key === 'secondary' ? 10080 : 300)
+    const thresholds = minutes === 300 ? [20, 40, 60, 80] : minutes === 10080 ? [10, 50] : []
+    if (!thresholds.length) continue
+    const prior = state[key]?.policy === 'milestones-v1' ? state[key] : undefined
     // Provider estimates can drift by seconds between reads. Keep the earliest
     // recorded threshold until the previous window ends or a new one begins.
     const same =
@@ -49,22 +53,15 @@ export async function alerts(rows, state, notify, preferences = {}) {
           reset &&
           (Math.abs(prior.reset - reset) < 60 ||
             (prior.reset > Date.now() / 1000 && Math.abs(prior.reset - reset) < 900))))
-    const level = [5, 10, 25].find((n) => n <= threshold && left <= n) || 0
+    const level = thresholds.find(n => left <= n) || 0
     if (level && (!same || !prior.level || level < prior.level)) {
-      await notify('Codex limit warning\n' + text, { ...row, low: true })
-    } else if (
-      preferences.recovery !== false &&
-      threshold &&
-      left > threshold &&
-      prior?.level &&
-      (!same || !reset)
-    ) {
-      await notify('Codex capacity available again\n' + text, { ...row, low: false })
+      await notify('Codex limit warning\n' + text, { ...row, low: true, milestone: level })
     }
     state[key] = {
+      policy: 'milestones-v1',
       reset: same ? prior.reset : reset,
       level:
-        threshold && same && reset && prior.level
+        same && prior.level
           ? Math.min(prior.level, level || prior.level)
           : level,
     }

@@ -72,3 +72,25 @@ test('sign-out also interrupts background account RPCs', async t => {
   assert.equal(background.aborted, true)
   assert.equal(svc.profile(), undefined)
 })
+
+import { alerts } from './services.js'
+test('weekly alerts only fire at 50 and 10 percent and rearm after reset', async () => {
+  const state = {}, sent = []
+  const check = (left, reset = 100) => alerts(
+    [{ key: 'secondary', windowMinutes: 10080, left, reset, text: String(left) }],
+    state, (_, event) => sent.push(event.milestone),
+  )
+  for (const left of [100, 80, 60, 51, 50, 49, 40, 20, 11, 10, 9, 0]) await check(left)
+  assert.deepEqual(sent, [50, 10])
+  await check(100, 200)
+  await check(50, 200)
+  assert.deepEqual(sent, [50, 10, 50])
+})
+
+test('milestones tolerate upward jitter and unknown reset times without duplicate alerts', async () => {
+  const state = {}, sent = []
+  for (const left of [81, 80, 81, 80, 61, 60, 59, 40, 20, 10, 0])
+    await alerts([{ key: 'primary', left, text: String(left) }], state,
+      (_, event) => sent.push(event.milestone))
+  assert.deepEqual(sent, [80, 60, 40, 20])
+})

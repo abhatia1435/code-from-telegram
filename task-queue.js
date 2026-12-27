@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { realpathSync } from 'node:fs'
-import { identify, route, effective, providerLabel, nativeProvider } from './sessions.js'
+import { identify, route, effective, nativeProvider } from './sessions.js'
 import { btn, splitChoices } from './ui.js'
 import { assigned, settings } from './team.js'
 import { showPlan } from './planning.js'
@@ -247,13 +247,6 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         const selected = executionSession(job, session)
         const target = route(job.team ? assigned(selected, job.team) : selected, svc)
         const login = svc?.select?.(target.account) || svc
-        display?.capacity?.(async () =>
-          target.provider === 'codex'
-            ? (job.direct && svc?.autoRouting?.()
-                ? 'Codex · ' + svc.accountLabel(target.account) + '\n' : '') +
-              ((await login?.capacity?.()) || 'Capacity unavailable')
-            : 'Capacity managed by ' + providerLabel(target.provider, svc),
-        )
         const transfer =
           session.lastKey && session.lastKey !== target.key ? session.handoff : undefined
         if (job.approved) {
@@ -272,6 +265,16 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
               'Approval expired before execution. Revise the plan with /proposal.',
             )
           delete session.plan
+          store.saveSession(room, n, session)
+        }
+        if (job.direct && target.provider === 'codex') {
+          const previousAccount = session.lastAccountUsed || session.account || 'main'
+          if (previousAccount !== target.account) {
+            void Promise.resolve().then(() => send(message,
+              'Switched to ' + (svc?.accountLabel?.(target.account) || target.account) + ' account.',
+            )).catch(() => {})
+          }
+          session.lastAccountUsed = target.account
           store.saveSession(room, n, session)
         }
         const developer = job.team?.roles.developer

@@ -52,8 +52,8 @@ export async function accountInfo(s, details = false, showPlan = true) {
 export function createMonitor(slots, store, notify, label = (name) => name) {
   let monitoring
   async function scan() {
-    const preferences = { recovery: false, ...store.read('usage-alerts') }
-    if (preferences.threshold === 0) return
+    const preferences = store.read('usage-alerts')
+    if (preferences.enabled === false) return
     const snapshot = await Promise.all(
       [...slots].map(async ([name, s]) => {
         const profile = s.profile()
@@ -68,14 +68,12 @@ export function createMonitor(slots, store, notify, label = (name) => name) {
       }),
     )
     const checks = snapshot.filter(Boolean)
-    if ((store.read('usage-alerts').threshold ?? 10) !== (preferences.threshold ?? 10)) return
+    if (store.read('usage-alerts').enabled === false) return
     const triggered = checks.filter((c) => c.events.length)
     if (triggered.length) {
-      const saved = store.read('usage-card')
-      const warnings = triggered.some((c) => c.events.some((e) => e.low))
       const text = [
-        warnings ? '**Low Codex capacity**' : '**Codex capacity restored**',
-        ...checks.map(({ name, rows, events }) => {
+        '**Codex usage alert**',
+        ...triggered.map(({ name, rows, events }) => {
           const brief = rows
             .map((r) => (r.label === '7d' ? 'Week' : r.label || r.key) + ' ' + r.left + '%')
             .join('   ·   ')
@@ -85,12 +83,10 @@ export function createMonitor(slots, store, notify, label = (name) => name) {
           return [strong(label(name)) + '   ' + brief, ...times].join('\n')
         }),
       ].join('\n\n')
-      const result = await notify(
+      await notify(
         text,
         [[btn('Accounts', '/balance'), btn('Alerts', '/tune')]],
-        saved.id,
       )
-      if (result?.message_id) store.write('usage-card', { id: result.message_id })
     }
     for (const { key, state } of checks) store.write(key, state)
   }

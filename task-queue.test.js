@@ -254,3 +254,25 @@ test('waiting tasks recheck account capacity after the preceding task completes'
   await tick()
   f.store.close()
 })
+
+test('account switch notices name the destination once and announce switching back', async () => {
+  let destination = 'slot1'
+  const f = fixture({ svc: {
+    autoRouting: () => true,
+    chooseAccount: async () => destination,
+    available: () => true,
+    home: () => '/test',
+    accountLabel: name => name === 'slot1' ? 'Work' : 'Primary',
+  } })
+  for (const account of ['slot1', 'slot1', 'slot0']) {
+    destination = account
+    f.add()
+    const done = f.queue.pump()
+    await tick()
+    f.runs.at(-1).resolve('done')
+    await done
+  }
+  assert.deepEqual(f.sent.filter(text => text.startsWith('Switched to ')),
+    ['Switched to Work account.', 'Switched to Primary account.'])
+  f.store.close()
+})

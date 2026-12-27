@@ -205,17 +205,13 @@ export function accounts(options, create = services) {
       )
     if (cmd === 'alerts' || cmd === 'tune') {
       const prefs = store.read('usage-alerts')
-      if (['25', '10', '5', '0'].includes(arg)) prefs.threshold = Number(arg)
-      if (arg === 'reset') prefs.recovery = !prefs.recovery
+      if (arg === 'on' || arg === 'off') prefs.enabled = arg === 'on'
       store.write('usage-alerts', prefs)
-      const current = prefs.threshold ?? 10
       return reply(
-        '**Usage alerts**\n\nOne silent message covers all accounts. Lower thresholds update the same message.',
+        '**Usage alerts**\n\n5-hour: 80%, 60%, 40%, 20% remaining.\nWeekly: 50%, 10% remaining.\nOne new alert per crossed milestone, without repeat or reset messages.',
         [
-          [25, 10, 5, 0].map((n) =>
-            btn((current === n ? '✓ ' : '') + (n ? n + '%' : 'Off'), '/alerts ' + n),
-          ),
-          [btn('Reset alerts · ' + (prefs.recovery ? 'on' : 'off'), '/alerts reset')],
+          [btn((prefs.enabled !== false ? '✓ ' : '') + 'On', '/alerts on'),
+           btn((prefs.enabled === false ? '✓ ' : '') + 'Off', '/alerts off')],
           [btn('Accounts', '/accounts')],
           back,
         ],

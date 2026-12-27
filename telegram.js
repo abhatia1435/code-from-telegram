@@ -1,6 +1,6 @@
 import { btn, render, strong } from './ui.js'
 
-export function taskFooter(elapsed, tokens, capacity = '') {
+export function taskFooter(elapsed, tokens) {
   const seconds = Math.max(0, Math.floor(elapsed / 1000))
   const duration =
     seconds >= 60 ? Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's' : seconds + 's'
@@ -8,7 +8,7 @@ export function taskFooter(elapsed, tokens, capacity = '') {
     tokens == null
       ? 'tokens unavailable'
       : (tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'K' : String(tokens)) + ' tokens'
-  return duration + ' • ' + count + (capacity ? '\n\n' + capacity : '')
+  return duration + ' • ' + count
 }
 
 const scoped =
@@ -62,7 +62,7 @@ export function telegram(api) {
   }
   function progress(m, n, compact, name, stop = '/stop', check) {
     const start = Date.now()
-    let tokens, readCapacity
+    let tokens
     const trail = []
     let label = check ? 'Running ' + check : compact ? 'Compacting conversation' : 'Working'
     const update = (kind, text) => {
@@ -114,23 +114,9 @@ export function telegram(api) {
           editing = false
         })
     }, 4000)
-    const finish = async (answer, keys, stopped = false) => {
+    const finish = async (answer, keys) => {
       clearInterval(timer)
       const elapsed = Date.now() - start
-      let capacity = ''
-      if (!stopped && !check) {
-        let timeout
-        try {
-          capacity = (await Promise.race([
-            Promise.resolve().then(() => readCapacity?.()),
-            new Promise((resolve) => { timeout = setTimeout(() => resolve('Capacity unavailable'), 5000) }),
-          ])) || 'Capacity unavailable'
-        } catch {
-          capacity = 'Capacity unavailable'
-        } finally {
-          clearTimeout(timeout)
-        }
-      } else if (stopped && !check) capacity = 'Capacity unavailable · task stopped'
       const summary = trail.length ? activity() + '\n\n' : ''
       return send(
         m,
@@ -139,7 +125,7 @@ export function telegram(api) {
         await pending,
         check && tokens === null
           ? Math.ceil(elapsed / 1000) + 's · Checks'
-          : taskFooter(elapsed, tokens, capacity),
+          : taskFooter(elapsed, tokens),
       )
     }
     return {
@@ -147,13 +133,10 @@ export function telegram(api) {
       usage: (count) => {
         if (Number.isFinite(count) && count >= 0) tokens = (tokens ?? 0) + count
       },
-      capacity: (read) => {
-        readCapacity = read
-      },
       finish,
       stop: () => {
         trail.length = 0
-        return finish('**Stopped**\nCheck your files for partial changes.', undefined, true)
+        return finish('**Stopped**\nCheck your files for partial changes.', undefined)
       },
     }
   }

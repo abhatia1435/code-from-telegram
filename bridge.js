@@ -566,7 +566,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         delete state.model
         delete state.effort
         store.write(room, state)
-        return reply('New conversations here will use ' + (svc.accountLabel?.(arg) || arg) + '.', [
+        return reply('Switched to ' + (svc.accountLabel?.(arg) || arg) + ' account for new conversations here.', [
           [btn('New chat', '/new')],
           back,
         ])
@@ -583,6 +583,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           return reply(...panel({ state, svc, mode, direct }))
         delete session.agent
         session.account = arg
+        session.lastAccountUsed = arg
         session.provider = 'codex'
         delete session.model
         delete session.effort
@@ -613,7 +614,9 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       }
       delete session.choice
       store.write(room, state)
-      return reply(...panel({ state, svc, mode, direct }))
+      const [text, buttons] = panel({ state, svc, mode, direct })
+      return reply((cmd === 'account' && direct
+        ? 'Switched to ' + (svc.accountLabel?.(arg) || arg) + ' account.\n\n' : '') + text, buttons)
     }
     if (cmd === 'download') {
       if (!direct) return reply('Files can only be downloaded in DM.')

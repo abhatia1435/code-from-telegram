@@ -157,29 +157,16 @@ test('owner can add an isolated login from buttons, inspect both windows and swi
   assert.equal(turns[0].account, 'work')
 })
 
-test('private owner can change the warning threshold and recovery notification without changing login', async (t) => {
+test('private owner sees fixed milestones and can turn alerts off without changing login', async t => {
   const { msg, tap, store } = setup(t)
   await msg('/accounts')
   await tap(/Alert settings/)
-  await tap(/25%/)
-  assert.ok(
-    (await msg('/alerts')).reply_markup.inline_keyboard
-      .flat()
-      .some((b) => b.text === 'Reset alerts · off'),
-  )
-  const messages = []
-  const { alerts } = await import('./services.js')
-  const state = {}
-  for (const left of [24, 23, 9, 4, 90])
-    await alerts(
-      [{ left, key: 'primary', text: String(left), reset: left === 90 ? 2 : 1 }],
-      state,
-      async (m) => messages.push(m),
-      store.read('usage-alerts'),
-    )
-  assert.equal(messages.length, 3)
-  assert.match(messages[0], /24/)
-  assert.match(messages[2], /4/)
+  assert.match((await msg('/alerts')).text, /80%, 60%, 40%, 20%/)
+  assert.match((await msg('/alerts')).text, /50%, 10%/)
+  await tap(/^Off$/)
+  assert.equal(store.read('usage-alerts').enabled, false)
+  await tap(/^On$/)
+  assert.equal(store.read('usage-alerts').enabled, true)
   assert.match((await msg('/alerts', { chat: { type: 'group', id: -1 } })).text, /private/)
 })
 
@@ -228,12 +215,12 @@ test('a read-only host blocks a forged higher access choice', async () => {
   assert.equal(bounded('danger-full-access', 'read-only'), 'read-only')
 })
 
-test('two low accounts share a single quiet card across timer overlap, jitter, restart and recovery', async (t) => {
+test('accounts batch each new milestone without duplicates across overlap, jitter and restart', async (t) => {
   const store = sessions(':memory:')
   t.after(() => store.close())
   store.write('accounts', { names: ['personal'] })
   let reset = Math.floor(Date.now() / 1000) + 36000,
-    left = 9
+    left = 49
   const cards = []
   const make = () =>
     accounts(
@@ -263,17 +250,17 @@ test('two low accounts share a single quiet card across timer overlap, jitter, r
   const svc = make()
   await Promise.all([svc.monitor(), svc.monitor()])
   assert.equal(cards.length, 1)
-  assert.match(cards[0].text, /main.*9%.*personal.*9%/s)
+  assert.match(cards[0].text, /main.*49%.*personal.*49%/s)
   assert.ok(cards[0].text.length < 240)
   for (let i = 0; i < 4; i++) {
     reset += 2
-    left = 8
+    left = 48
     await make().monitor()
   }
   assert.equal(cards.length, 1)
-  left = 5
+  left = 10
   await make().monitor()
-  assert.equal(cards[1].id, 71)
+  assert.equal(cards[1].id, undefined)
   left = 90
   reset += 604800
   await make().monitor()
@@ -461,7 +448,7 @@ test('account labels stay private while switches and alerts use stable slots', a
   logins.add('work')
   assert.match((await msg('/accounts')).text, /Team A.*Team B/s)
   await tap(/Team B/)
-  assert.match((await tap(/Use Team B/)).text, /Team B/)
+  assert.match((await tap(/Use Team B/)).text, /Switched to Team B account/)
   await msg('go')
   assert.equal(turns.at(-1).account, 'work')
   assert.match((await msg('/menu')).text, /Team B/)
