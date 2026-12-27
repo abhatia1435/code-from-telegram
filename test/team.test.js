@@ -7,6 +7,7 @@ import { settings } from '../src/projects/team.js'
 import { prepare } from '../src/app/planning.js'
 import { workflow } from '../src/providers/providers.js'
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 
 function fixture(t) {
   const store = sessions(':memory:')
@@ -256,7 +257,7 @@ test('source context is limited to explicit safe owner paths and excludes quoted
   const data = JSON.parse(calls[0].prompt.split('\n').at(-1))
   assert.deepEqual(
     data.sources.map((s) => s.file),
-    ['src/storage/sessions.js'],
+    [join('src', 'storage', 'sessions.js')],
   )
   assert.match(data.sources[0].excerpt, /function identify/)
 })
