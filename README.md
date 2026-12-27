@@ -98,8 +98,12 @@ You can use normal language. You do not need to memorize a command list.
 
 - Send another message to correct a running task. The bot restarts that turn with your update.
 - Use `/ask` followed by a new request to queue a separate task.
-- Tap **Stop** to interrupt the task and clear its waiting requests.
+- Tap **Pause** to keep the task for later. Tap **Resume** to continue it.
+- Change **Reasoning**, **Model**, **Agent** or **Account** while work is running. The bot interrupts that turn and continues the saved task with your new choice. If you paused it yourself, it stays paused until you resume.
+- Tap **Stop** to terminate the worker and clear that conversation's waiting requests.
 - Open **Sessions** to resume a conversation, or **Projects** to change projects.
+
+Pausing preserves the request, conversation and partial files; it does not undo completed actions. Approved workflows and project checks require Stop before changing execution settings.
 
 Results end with elapsed time and reported token use. Separate alerts tell you when account capacity is getting low. A short message tells you when the bot switches accounts.
 
@@ -110,7 +114,8 @@ Start with `/menu`. Most people can stay in Simple mode.
 - `/new` starts a conversation; `/sessions` returns to one.
 - `/accounts` manages logins; `/usage` shows remaining capacity.
 - `/project` chooses a project; `/diff` shows code changes.
-- `/stopall` stops all work in private chat.
+- `/pause` saves a running task; `/resume` continues it.
+- `/stopall` stops all work in private chat, including tasks in other conversations.
 - `/health` checks the connection; `/help` lists commands.
 
 <details>
@@ -133,9 +138,9 @@ For OpenCode, install and sign in on the host, then set `OPENCODE_MODEL` to a pr
 
 Attach images, text files, PDFs, DOCX or XLSX files up to 12 MiB. Document reading depends on the tools installed on the host. Voice transcription requires optional local Whisper setup.
 
-Ask Codex for a screenshot or image in a private chat with write access and the necessary tools. The bot can return up to four PNG, JPEG or WebP files, each up to 12 MiB. PNG and JPEG previews have a **Download original** button. Image generation depends on the assistant's available tools. Group chats do not receive automatic exports.
+Ask Codex for a screenshot or image in a private chat with write access and the necessary tools. The bot can return up to four PNG, JPEG or WebP files, each up to 12 MiB. PNG and JPEG previews arrive with the original image file attached automatically. Image generation depends on the assistant's available tools. Group chats do not receive automatic exports.
 
-For other exports, ask the assistant to save a file in the outbox, then use `/download filename`.
+Ask for a report, spreadsheet, document or ZIP and it arrives as an attachment with a readable filename. Up to four requested files, each under 12 MiB, can be attached per task. The bot collects only that task’s final exports. `/download` remains available for retries and older saved files.
 
 </details>
 
@@ -144,7 +149,7 @@ For other exports, ask the assistant to save a file in the outbox, then use `/do
 
 Set `WORKSPACE` to your projects' parent folder and add `PROJECTS='{"shop":"shop","api":"services/api"}'` to the host settings. Restart and use `/project`. Choosing a project again resumes its chat. `/new` starts another conversation in that project.
 
-Independent accounts and project folders can run at the same time. Shared accounts and overlapping folders wait their turn. Use `/worktree` for a separate Git working copy when you need isolated changes. The queue holds up to 20 jobs. After a restart, inspect interrupted work before using `/queue resume` for waiting tasks.
+Independent accounts and project folders can run at the same time. Shared accounts and overlapping folders wait their turn. Use `/worktree` for a separate Git working copy when you need isolated changes. The queue holds up to 20 jobs. After a restart, interrupted work is not replayed. An empty queue never needs recovery. Use `/queue resume` for saved waiting requests. Tasks you paused remain saved until you explicitly resume them.
 
 Advanced mode adds `/team` for project roles and reviewers. A second assistant can review changes, with additional provider usage. Plans require approval before edits begin.
 
@@ -163,7 +168,7 @@ Only your configured Telegram user can issue commands or use buttons. Project pr
 
 `/access` can restrict a conversation. **Ask me** approves a whole task, not every individual command. `ACCESS=confirm-full` starts new chats read-only and lets you explicitly grant full host access in private. `ACCESS=danger-full-access` gives that access by default, including access to credentials and other projects. Use it only when that is what you intend.
 
-Local data lives in `~/.code-from-telegram/`; Railway data lives in `/data/bridge`. These files include credentials and conversations. Stop the service and back up the directory before upgrading.
+Local data lives in `~/.code-from-telegram/`; Railway data lives in `/data/bridge`. These files include credentials and conversations. Stop the service and back up the directory before upgrading. Version 1.0 moves application modules into `src/` and tests into `test/`; use the complete release, not individual replacement files. Existing conversations, account logins and project folders keep their locations.
 
 On Linux, inspect the service with `systemctl --user status code-from-telegram` and its logs with `journalctl --user -u code-from-telegram -f`. `loginctl enable-linger` allows startup before login. Windows supports `.\setup.ps1 -Check`; Linux supports `bash setup.sh --check`.
 

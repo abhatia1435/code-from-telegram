@@ -14,8 +14,8 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
 import { DatabaseSync } from 'node:sqlite'
-import { dataHome, identity, verifyTelegram } from './runtime.js'
-import { rpc } from './codex.js'
+import { dataHome, identity, verifyTelegram } from './src/runtime.js'
+import { rpc } from './src/providers/codex.js'
 
 export async function preflight(home) {
   execFileSync('git', ['--version'], { windowsHide: true, stdio: 'ignore' })

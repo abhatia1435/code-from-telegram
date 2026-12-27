@@ -6,3 +6,7 @@
 !container.sh
 !Dockerfile
 *.test.js
+
+!src/
+!src/**/*.js
+!src/*.js

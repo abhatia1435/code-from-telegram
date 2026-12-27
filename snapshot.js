@@ -1,6 +1,6 @@
 // Run manually from the intended desktop conversation only. Never invoked by Telegram.
-import { rpc } from './codex.js'
-import { dataHome } from './runtime.js'
+import { rpc } from './src/providers/codex.js'
+import { dataHome } from './src/runtime.js'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 const threadId = process.env.CODEX_THREAD_ID

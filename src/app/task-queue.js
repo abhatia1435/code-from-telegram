@@ -1,0 +1,539 @@
+import { randomBytes } from 'node:crypto'
+import { resolve, relative, isAbsolute, sep } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { identify, route, effective, nativeProvider } from '../storage/sessions.js'
+import { btn, splitChoices } from '../telegram/ui.js'
+import { assigned, settings } from '../projects/team.js'
+import { showPlan } from './planning.js'
+import { InputError } from './errors.js'
+const nonce = () => randomBytes(8).toString('hex')
+
+// Count reported tokens across every room on the same project, regardless of provider.
+export function budget(store, profile, project = 'default', now = Date.now()) {
+  const key = 'budget/' + profile + '/' + project
+  const day = new Date(now).toISOString().slice(0, 10)
+  const saved = store.read(key)
+  const used = saved.day === day ? saved.used || 0 : 0
+  const limit = saved.limit || 0
+  return {
+    used,
+    limit,
+    reached: limit > 0 && used >= limit,
+    set(value) {
+      store.write(key, { day, used, limit: value })
+    },
+    add(count) {
+      store.write(key, { day, used: used + count, limit })
+    },
+  }
+}
+
+// Fence uncooperative providers on cancellation, including late callbacks.
+function abortable(work, signal) {
+  let abort
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason)
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+  })
+  return Promise.race([work, cancelled]).finally(() =>
+    signal.removeEventListener('abort', abort),
+  )
+}
+
+// Serialize shared accounts/workspaces; run independent projects concurrently.
+export function taskQueue({ store, run, send, svc, progress, belongs }) {
+  const jobs = (store.read('jobs').queue || []).filter((j) => {
+    if (!j || j.started || j.check || !belongs(j)) return false
+    const session = store.read(j.room).list?.[j.n - 1]
+    return session && (!j.uid || session.uid === j.uid)
+  })
+  const persist = () => store.write('jobs', { queue: jobs })
+  persist()
+  const active = new Map()
+  let scheduling, reschedule = false
+  let paused = jobs.length > 0
+  const executionSession = (job, session) => job.autoAccount
+    ? { ...session, account: job.autoAccount } : session
+  function resources(job) {
+    const session = store.read(job.room).list?.[job.n - 1]
+    const selected = session && executionSession(job, session)
+    const target = selected && route(job.team ? assigned(selected, job.team) : selected, svc)
+    return {
+      account: target?.account || 'main',
+      workspace: session?.workspace || svc?.workspace,
+    }
+  }
+  function conflicts(a, b) {
+    if (a.room === b.room && a.n === b.n) return true
+    const x = resources(a),
+      y = resources(b)
+    if (x.account === y.account) return true
+    if (!x.workspace || !y.workspace) return true
+    return overlaps(x.workspace, y.workspace)
+  }
+  function overlaps(a, b) {
+    if (!a || !b) return true
+    const canonical = path => {
+      try { return realpathSync.native(path) } catch { return resolve(path) }
+    }
+    const nested = (a, b) => {
+      const path = relative(canonical(a), canonical(b))
+      return !path || (path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path))
+    }
+    return nested(a, b) || nested(b, a)
+  }
+  const local = (room, n) => jobs.filter((j) => j.room === room && (n == null || j.n === n))
+  function ready(job) {
+    try {
+      return runnable(job)
+    } catch {
+      return false
+    }
+  }
+  function runnable(job) {
+    if (job.held || !belongs(job)) return false
+    const session = store.read(job.room).list[job.n - 1]
+    if (!session || (job.uid && session.uid !== job.uid)) return false
+    // Only the live, confirmed job has a runner. A restart cannot replay it.
+    if (job.check) return job.direct && typeof job.execute === 'function'
+    const target = route(job.team ? assigned(session, job.team) : session, svc)
+    if (job.approved && session.plan?.token !== job.approved.token) return false
+    if (job.key && job.key !== target.key) return false
+    if (
+      nativeProvider(target.provider) &&
+      !svc?.native?.[target.provider]?.models.includes(
+        job.team?.roles?.developer?.model || target.selectedModel,
+      )
+    )
+      return false
+    if (
+      target.provider === 'opencode' &&
+      !target.selectedModel &&
+      !job.team?.roles?.developer?.model
+    )
+      return false
+    return (
+      !svc?.available ||
+      (target.provider !== 'codex' &&
+        ((job.flow || target.workflow) !== 'reviewed' ||
+          (job.team?.roles?.reviewer?.provider || 'codex') !== 'codex')) ||
+      svc.available(target.account)
+    )
+  }
+  function pump() {
+    if (paused) return
+    if (svc?.autoRouting?.()) return pumpAutomatic()
+    const started = []
+    for (const job of jobs) {
+      if (active.has(job) || job.started || !ready(job)) continue
+      if ([...active.keys()].some((other) => conflicts(job, other))) continue
+      started.push(execute(job))
+    }
+    return Promise.allSettled(started)
+  }
+  function pumpAutomatic() {
+    reschedule = true
+    if (scheduling) return scheduling
+    const started = []
+    const scan = async () => {
+      do {
+        reschedule = false
+        for (const job of jobs.slice()) {
+          if (paused) break
+          if (!jobs.includes(job) || active.has(job) || job.started || !ready(job)) continue
+          delete job.autoAccount
+          if ([...active.keys()].some(other => conflicts(job, other))) continue
+          const session = store.read(job.room).list[job.n - 1]
+          const target = route(job.team ? assigned(session, job.team) : session, svc)
+          if (job.direct && !job.check && !job.approved && !job.compact &&
+              !session.snapshot && target.provider === 'codex' &&
+              (job.flow || target.workflow) === 'solo') {
+            const account = await svc.chooseAccount(target.account)
+            // Stop/sign-out can remove a request while its quota lookup is pending.
+            if (!jobs.includes(job) || paused || !ready(job)) continue
+            if (!account) {
+              jobs.splice(jobs.indexOf(job), 1)
+              persist()
+              void Promise.resolve(send(job.message,
+                'No connected Codex login has confirmed remaining capacity. Check /accounts and retry after a reset. This request did not run.',
+              )).catch(() => {})
+              continue
+            }
+            if (svc.available && !svc.available(account)) continue
+            job.autoAccount = account
+          }
+          if ([...active.keys()].some(other => conflicts(job, other))) continue
+          started.push(execute(job))
+        }
+      } while (reschedule && !paused)
+    }
+    // Keep scheduling separate from execution so completions can start waiting jobs.
+    scheduling = scan().finally(() => { scheduling = undefined })
+    return scheduling.then(() => Promise.allSettled(started))
+  }
+  async function execute(job) {
+    const { room, n, message } = job
+    const controller = new AbortController()
+    const current = { ...job, controller, token: nonce() }
+    active.set(job, current)
+    const state = store.read(room)
+    const session = state.list[n - 1]
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1800000)])
+    let display
+    try {
+      if (!session || job.started || (job.uid && job.uid !== session.uid)) {
+        paused = true
+        return
+      }
+      if (!job.check && budget(store, job.profile, session.project).reached) {
+        await send(
+          message,
+          'Project budget reached. Check /budget in private chat. This request did not run.',
+        )
+        return
+      }
+      job.started = true
+      persist()
+      display = progress?.(
+        message,
+        n,
+        job.compact,
+        session.name,
+        '/stop ' + current.token,
+        job.check,
+        !job.check && !job.approved ? '/pause ' + current.token : undefined,
+      )
+      let answer, buttons, checked
+      const started = Date.now()
+      let outcome = 'Completed',
+        tokens = null
+      const assignment = job.team?.roles?.developer
+      const provider = assignment?.provider || session.provider || 'codex'
+      function usage(count) {
+        if (signal.aborted) return
+        if (Number.isFinite(count) && count >= 0) {
+          tokens = (tokens ?? 0) + count
+          budget(store, job.profile, session.project, started).add(count)
+        }
+        display?.usage?.(count)
+      }
+      if (job.check) {
+        try {
+          const result = await abortable(
+            job.execute(
+              session,
+              signal,
+              (...args) => { if (!signal.aborted) display?.update?.(...args) },
+              usage,
+              () => budget(store, job.profile, session.project).reached,
+            ),
+            signal,
+          )
+          answer = result.answer
+          outcome = result.outcome
+          checked = result.checked
+          buttons = [[btn('Changes', '/changes'), btn('History', '/history')]]
+        } catch (error) {
+          outcome = signal.aborted ? 'Stopped' : 'Failed'
+          answer =
+            error instanceof InputError
+              ? error.message
+              : 'Could not complete checks. Verify the worktree and project script.'
+        }
+        return await finish(job.checkAgent || 'local')
+      }
+      try {
+        identify(session)
+        const selected = executionSession(job, session)
+        const target = route(job.team ? assigned(selected, job.team) : selected, svc)
+        const login = svc?.select?.(target.account) || svc
+        const transfer =
+          session.lastKey && session.lastKey !== target.key ? session.handoff : undefined
+        if (job.approved) {
+          const project = session.project || 'default'
+          if (
+            settings(store, job.profile, project).revision !== job.team.revision ||
+            session.workspace !== session.plan.workspace ||
+            JSON.stringify(job.notes) !==
+              JSON.stringify(store.read('notes/' + room + '/' + project).notes || [])
+          )
+            throw new InputError(
+              'The plan settings changed while waiting. Open /proposal and revise before running.',
+            )
+          if (job.approved.expires <= Date.now())
+            throw new InputError(
+              'Approval expired before execution. Revise the plan with /proposal.',
+            )
+          delete session.plan
+          store.saveSession(room, n, session)
+        }
+        if (job.direct && target.provider === 'codex') {
+          const previousAccount = session.lastAccountUsed || session.account || 'main'
+          if (previousAccount !== target.account) {
+            void Promise.resolve().then(() => send(message,
+              'Switched to ' + (svc?.accountLabel?.(target.account) || target.account) + ' account.',
+            )).catch(() => {})
+          }
+          session.lastAccountUsed = target.account
+          store.saveSession(room, n, session)
+        }
+        const developer = job.team?.roles.developer
+        const result = await abortable(
+          run({
+            ...job,
+            signal,
+            ...target,
+            workflow: job.flow || target.workflow,
+            workspace: session.workspace,
+            model: developer?.model || target.selectedModel,
+            codexModel: effective(selected, svc).model,
+            openModel: svc?.openModel,
+            effort:
+              !developer && target.provider === 'codex'
+                ? effective(selected, svc).effort
+                : undefined,
+            home: login?.home(),
+            progress: (...args) => { if (!signal.aborted) display?.update?.(...args) },
+            usage,
+            context: {
+              ...job.context,
+              ...(job.notes?.length ? { projectNotes: job.notes } : {}),
+              ...(job.preparing && session.handoff ? { lastTurn: session.handoff } : {}),
+              desktop: session.snapshot,
+              ...(transfer ? { previousTurn: transfer } : {}),
+            },
+            save(id) {
+              if (signal.aborted) return
+              session.threads[target.key] = id
+              if (target.key === 'codex:main') session.id = id
+              store.saveSession(room, n, session)
+            },
+          }),
+          signal,
+        )
+        if (!signal.aborted && result?.readOnly) {
+          const { request, files, context, ownVoice, team, notes } = job
+          delete session.findings
+          if (result.proposal) {
+            const reviewer = team.roles.reviewer || {
+              provider: target.provider === 'codex' ? 'opencode' : 'codex',
+              model: target.provider === 'codex' ? svc.openModel : effective(session, svc).model,
+            }
+            const devModel = developer?.model || target.selectedModel
+            session.plan = {
+              ...result.proposal,
+              project: session.project || 'default',
+              token: nonce(),
+              expires: Date.now() + 1800000,
+              next:
+                target.provider +
+                ' / ' +
+                devModel +
+                (team.review
+                  ? ' • Review by ' +
+                    [reviewer, team.roles.reviewer2]
+                      .filter(Boolean)
+                      .map((r) => r.provider + ' / ' + r.model)
+                      .join(' + ')
+                  : ''),
+              feedback: job.feedback,
+              source: { request, files, context, ownVoice, team, notes },
+              key: target.key,
+              uid: session.uid,
+              workspace: session.workspace,
+            }
+            ;[answer, buttons] = showPlan(session.plan)
+          } else {
+            answer = result.text
+            if (result.findings) {
+              const token = nonce()
+              session.findings = {
+                token,
+                expires: Date.now() + 1800000,
+                findings: result.findings,
+                source: { request, files, context, ownVoice, team, notes },
+              }
+              buttons = [[btn('Draft a plan', '/draft ' + token)]]
+            }
+          }
+          store.saveSession(room, n, session)
+          store.log(room, n, job.request + '\n' + answer)
+        } else if (!signal.aborted) {
+          delete session.findings
+          answer = result
+          const parsed = splitChoices(answer)
+          answer = parsed.text
+          delete session.choice
+          if (parsed.options) {
+            const token = nonce()
+            session.choice = { token, options: parsed.options, expires: Date.now() + 1800000 }
+            buttons = parsed.options.map((label, i) => [btn(label, '/pick ' + token + '.' + i)])
+          }
+          if (!job.compact) {
+            session.lastKey = target.key
+            session.handoff = { request: job.request.slice(0, 2000), answer: answer.slice(0, 4000) }
+          }
+          delete session.snapshot
+          store.saveSession(room, n, session)
+          store.log(room, n, job.request + '\n' + answer)
+        }
+      } catch (error) {
+        outcome = signal.aborted ? 'Stopped' : 'Failed'
+        answer =
+          error instanceof InputError
+            ? error.message
+            : (job.team?.roles.developer?.provider || session.provider) === 'opencode'
+              ? 'OpenCode failed. Check the host login and model. For a thread left on another host, use /fresh.'
+              : 'Task failed or timed out. Check /usage and /health before retrying. Changes may be partial.'
+      }
+      await finish(provider)
+      async function finish(provider) {
+        const record = {
+          ...(checked && !signal.aborted ? { checked } : {}),
+          started,
+          duration: Date.now() - started,
+          provider,
+          outcome: current.pausing ? 'Paused' : signal.aborted ? 'Stopped' : outcome,
+          tokens,
+          workflow: job.compact ? 'compact' : job.flow || 'solo',
+        }
+        const latest = store.read(room).list[n - 1]
+        if (latest?.uid === session.uid) {
+          latest.runs = [record, ...(latest.runs || [])].slice(0, 12)
+          store.saveSession(room, n, latest)
+        }
+        // Network delivery and capacity checks must never hold a worker lane.
+        const index = jobs.indexOf(job)
+        if (index >= 0) jobs.splice(index, 1)
+        active.delete(job)
+        persist()
+        if (!paused) void pump()
+        if (current.pausing && display?.pause) await display.pause('/resume ' + current.resumeToken)
+        else if (signal.aborted) await display?.stop()
+        else if (display) await display.finish(answer, buttons)
+        else await send(message, answer, buttons)
+      }
+    } catch {
+      console.error('Task or delivery failed.')
+    } finally {
+      const index = jobs.indexOf(job)
+      if (index >= 0) jobs.splice(index, 1)
+      active.delete(job)
+      persist()
+      void (svc?.monitor?.() || svc?.check?.())?.catch(() => {})
+      if (!paused) void pump()
+    }
+  }
+  function clear(match) {
+    for (let i = jobs.length - 1; i >= 0; i--)
+      if (!active.has(jobs[i]) && match(jobs[i])) jobs.splice(i, 1)
+    if (!jobs.length) paused = false
+    persist()
+  }
+
+  return {
+    get jobs() {
+      return jobs.slice()
+    },
+    get current() {
+      return active.values().next().value
+    },
+    get paused() {
+      return paused
+    },
+    local,
+    blocked: (job) => !ready(job),
+    workspaceBusy: workspace => jobs.some(job => overlaps(workspace, resources(job).workspace)),
+    clear,
+    pump,
+    status(room, n) {
+      const pending = local(room, n)
+      if (!pending.length) return 'Ready'
+      if (paused || pending.every(j => j.held || active.get(j)?.pausing)) return 'Paused'
+      if (pending.every((j) => !active.has(j) && !ready(j))) return 'Blocked'
+      return [...active.values()].some((j) => j.room === room && j.n === n)
+        ? 'Running'
+        : 'Queued'
+    },
+    enqueue(job) {
+      jobs.push(job)
+      persist()
+    },
+    running(room, n) {
+      return [...active.values()].find((j) => j.room === room && j.n === n)
+    },
+    pause(room, n, token) {
+      const entry = [...active].find(([, j]) => j.room === room && (token ? j.token === token : j.n === n))
+      const selected = entry?.[1].n || n
+      if (token && !entry) return false
+      if (entry?.[1].controller.signal.aborted && !entry[1].pausing) return false
+      const pending = local(room, selected)
+      if (!pending.length || pending.some(j => j.check || j.approved)) return false
+      if (entry && !entry[1].pausing) {
+        const [job, current] = entry
+        const continuation = { ...job, held: true, continuing: true, resumeToken: nonce() }
+        delete continuation.started
+        current.pausing = true
+        current.resumeToken = continuation.resumeToken
+        jobs.splice(jobs.indexOf(job) + 1, 0, continuation)
+        current.controller.abort()
+      }
+      for (const job of local(room, selected)) if (!active.has(job)) job.held = true
+      const saved = local(room, selected).find(j => j.held)
+      saved.resumeToken ||= nonce()
+      persist()
+      return saved.resumeToken
+    },
+    resumeSession(room, n, token) {
+      const target = token ? jobs.find(j => j.room === room && j.resumeToken === token)?.n : n
+      if (!target) return false
+      const waiting = local(room, target).filter(j => j.held)
+      if (!waiting.length) return false
+      if (paused) {
+        for (const job of jobs) if (job.room !== room || job.n !== target) job.held = true
+        paused = false
+      }
+      for (const job of waiting) { delete job.held; delete job.resumeToken }
+      persist()
+      if (!paused) void pump()
+      return true
+    },
+    rebind(room, n, flow) {
+      for (const job of local(room, n)) {
+        if (active.has(job)) continue
+        const session = store.read(room).list[n - 1]
+        job.key = route(job.team ? assigned(session, job.team) : session, svc).key
+        delete job.autoAccount
+        if (flow) job.flow = flow
+      }
+      persist()
+    },
+    cancel(match) {
+      clear(match)
+      for (const [job, current] of active) if (match(job)) { current.pausing = false; current.controller.abort() }
+    },
+    emergency(account) {
+      const matches = (j) => !account || resources(j).account === account
+      clear(matches)
+      for (const [job, current] of active) if (matches(job)) { current.pausing = false; current.controller.abort() }
+    },
+    stop(room, n, token) {
+      const current = [...active.values()].find(
+        (j) => j.room === room && (token ? token === j.token : j.n === n),
+      )
+      if (!current) return false
+      clear((j) => j.room === room && j.n === current.n)
+      current.pausing = false
+      current.controller.abort()
+      return true
+    },
+    resume() {
+      if (!paused || !jobs.every(j => j.held || ready(j))) return false
+      paused = false
+      persist()
+      void pump()
+      return true
+    },
+  }
+}

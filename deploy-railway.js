@@ -1,27 +1,15 @@
+import { copyRuntime } from './src/distribution.js'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { identity, verifyTelegram } from './runtime.js'
+import { identity, verifyTelegram } from './src/runtime.js'
 import { promptSettings } from './install.js'
 
-// Never upload a working checkout. Only ship the runtime and build inputs.
-const modules =
-  'accounts agent permissions process-control usage attachments bridge checks codex commands errors groups index install native planning poll projects provider-output providers railway-start release runtime services sessions storage task-queue task-runner team telegram ui verification'
+// Never upload a working checkout. Share the installers' runtime allowlist.
 export function prepare(dir) {
-  for (const name of [
-    'package.json',
-    'package-lock.json',
-    'Dockerfile',
-    '.dockerignore',
-    'container.sh',
-    'voice.py',
-    'railway.json',
-    ...modules.split(' ').map((m) => m + '.js'),
-  ]) {
-    copyFileSync(join(import.meta.dirname, name), join(dir, name))
-  }
+  copyRuntime(dir, true)
 }
 
 function railway(cwd, args, input) {

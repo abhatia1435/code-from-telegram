@@ -45,6 +45,7 @@ RUN set -eu; [ "$INSTALL_NATIVE_AGENTS" = 1 ] || exit 0; \
     chmod 755 /usr/local/bin/claude; rm "$file"; \
     claude --version
 COPY *.js voice.py ./
+COPY src ./src
 COPY container.sh /usr/local/bin/bridge-start
 RUN chmod 755 /usr/local/bin/bridge-start
 ENV HOME=/data/home CFT_HOME=/data/bridge

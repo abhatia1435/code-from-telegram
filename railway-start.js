@@ -1,11 +1,11 @@
-import { dataHome } from './runtime.js'
+import { dataHome } from './src/runtime.js'
 import { preflight } from './install.js'
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join, isAbsolute } from 'node:path'
 import { mkdir, realpath, lstat, mkdtemp, rename, rm } from 'node:fs/promises'
-import { projects } from './projects.js'
+import { projects } from './src/projects/projects.js'
 
 const git = promisify(execFile)
 function gitSettings(extra = {}) {

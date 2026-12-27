@@ -43,10 +43,10 @@ printf '%s  %s\n' "$digest" "$stage/node.tar.xz" | sha256sum --check -
 mkdir "$stage/app"
 tar -xJf "$stage/node.tar.xz" -C "$stage/app" --strip-components=1
 export PATH="$stage/app/bin:$PATH"
-cp "$source_dir"/*.js "$source_dir"/package{,-lock}.json "$source_dir/voice.py" "$stage/app/"
+node "$source_dir/src/distribution.js" "$stage/app"
 cd "$stage/app"
 npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-for f in *.js; do node --check "$f"; done
+while IFS= read -r -d '' f; do node --check "$f"; done < <(find . -path ./node_modules -prune -o -name '*.js' -print0)
 if [[ $mode == --check ]]; then node install.js --check; exit; fi
 node install.js --setup
 cd "$CFT_HOME"

@@ -1,20 +1,20 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { poll } from './poll.js'
-import { settings } from './team.js'
-import { projects } from './projects.js'
-import { bridge } from './bridge.js'
-import { sessions } from './storage.js'
-import { InputError } from './errors.js'
-import { exportFile, maxBytes, sendExport } from './attachments.js'
-import { usageNotifier } from './usage.js'
-import { commandList, basicCommands } from './ui.js'
-import { telegram, callbackMessage } from './telegram.js'
-import { nativeTargets } from './native.js'
-import { accounts } from './accounts.js'
-import { createTaskRunner } from './task-runner.js'
-import { runtime, verifyTelegram } from './runtime.js'
+import { poll } from './src/telegram/poll.js'
+import { settings } from './src/projects/team.js'
+import { projects } from './src/projects/projects.js'
+import { bridge } from './src/app/bridge.js'
+import { sessions } from './src/storage/storage.js'
+import { InputError } from './src/app/errors.js'
+import { exportFile, maxBytes, sendExport } from './src/telegram/attachments.js'
+import { usageNotifier } from './src/accounts/usage.js'
+import { commandList, basicCommands } from './src/telegram/ui.js'
+import { telegram, callbackMessage } from './src/telegram/telegram.js'
+import { nativeTargets } from './src/providers/native.js'
+import { accounts } from './src/accounts/accounts.js'
+import { createTaskRunner } from './src/app/task-runner.js'
+import { runtime, verifyTelegram } from './src/runtime.js'
 
 const env = process.env
 const { home, token, owner, botId, group, workspace, mode, model, outbox } = runtime()
@@ -58,7 +58,8 @@ const run = createTaskRunner({
   mode,
   outbox,
   api,
-  sendImage: (name, file) => sendExport(token, owner, name, file, true),
+  sendImage: (name, file, displayName = name, signal) => sendExport(token, owner, displayName, file, true, undefined, signal),
+  sendFile: (name, file, signal) => sendExport(token, owner, name, file, false, undefined, signal),
   whisperPython: env.WHISPER_PYTHON,
   async downloadFile(file, signal) {
     const meta = await api('getFile', { file_id: file.file_id }, signal)
@@ -100,7 +101,7 @@ export async function main() {
   svc.teamFor = (project) => settings(store, svc.namespace(), project)
   svc.checks = JSON.parse(env.PROJECT_CHECKS || '{}')
   svc.drafts = JSON.parse(env.GITHUB_DRAFTS || '{}')
-  svc.checkImages = { outbox, send: (name, file) => sendExport(token, owner, name, file, true) }
+  svc.checkImages = { outbox, send: (name, file, displayName = name, signal) => sendExport(token, owner, displayName, file, true, undefined, signal) }
   await svc.refresh()
   svc.setCommands = async (view) =>
     api('setMyCommands', {

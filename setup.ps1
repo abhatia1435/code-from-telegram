@@ -39,7 +39,8 @@ try {
     if ($LASTEXITCODE) { throw 'Could not unpack Node.' }
     Move-Item -LiteralPath "$stage\$bundle" -Destination "$stage\app\runtime"
     $env:Path = "$stage\app\runtime;" + $env:Path
-    Copy-Item -Path "$PSScriptRoot\*.js","$PSScriptRoot\package.json","$PSScriptRoot\package-lock.json","$PSScriptRoot\voice.py" -Destination "$stage\app"
+    & "$stage\app\runtime\node.exe" "$PSScriptRoot\src\distribution.js" "$stage\app"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not stage application files.' }
     Push-Location -LiteralPath "$stage\app"
     try {
         & "$stage\app\runtime\npm.cmd" ci --omit=dev --ignore-scripts --no-audit --no-fund
