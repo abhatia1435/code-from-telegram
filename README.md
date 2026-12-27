@@ -158,7 +158,7 @@ Use `/release` for a preview from committed worktree changes. To enable draft pu
 
 `index.js` polls Telegram over HTTPS. `bridge.js` checks the sender and routes the request to a session. SQLite stores the queue and history. `providers.js` starts the selected CLI and, when requested, a separate reviewer. `telegram.js` updates the progress message and delivers the answer.
 
-The queue holds up to 20 jobs and runs one at a time. After an interruption, inspect the working directory before sending `/queue resume` in private. The bot skips the interrupted job and continues with waiting jobs. Stopping a task leaves any edits in place.
+The queue holds up to 20 jobs. Independent accounts and workspaces can run concurrently; shared accounts and overlapping workspaces stay serial. After a restart, interrupted jobs are discarded and waiting work is paused. Inspect the working directory before using `/queue resume` in private. Stopping a task clears its waiting requests and leaves completed edits in place.
 
 ### Storage and upgrades
 
