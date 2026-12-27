@@ -1,3 +1,4 @@
+import { terminate } from './process-control.js'
 import { spawn, execFile } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join, resolve, relative, isAbsolute, basename, dirname } from 'node:path'
@@ -41,6 +42,7 @@ export async function openCode(
     cwd: workspace,
     env,
     windowsHide: true,
+    detached: process.platform !== 'win32',
     stdio: ['pipe', 'pipe', 'ignore'],
   })
   const done = new Promise((resolve) => {
@@ -48,7 +50,7 @@ export async function openCode(
     child.once('close', resolve)
   })
   const abort = () => {
-    child.kill()
+    terminate(child)
     child.stdout.destroy()
   }
   signal.addEventListener('abort', abort, { once: true })
@@ -127,7 +129,12 @@ export async function sourceExcerpts(workspace, paths, signal, diff = false) {
         : await promisify(execFile)(
             'git',
             ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', basename(path)],
-            { cwd: dirname(path), signal, windowsHide: true, timeout: 5000 },
+            {
+              cwd: dirname(path),
+              signal,
+              windowsHide: true,
+              timeout: 5000,
+            },
           ).catch(() => ({ stdout: '' }))
       const excerpt = (stdout || (await readFile(path, 'utf8'))).slice(0, remaining)
       files.push({

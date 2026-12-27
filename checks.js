@@ -222,7 +222,7 @@ export function projectChecks(mode) {
         return reply('Project scripts require full access on the host and in this session.', [back])
       const steps = commands(svc?.checks?.[session.project])
       if (!steps) return reply('Set PROJECT_CHECKS for this project on the host.', [back])
-      if (queue.paused || queue.jobs.length || session.plan || busy || svc.busy?.())
+      if (queue.paused || queue.jobs.length >= 20 || queue.workspaceBusy(session.workspace) || session.plan || busy)
         return reply('Finish pending work before running checks.', [back])
       const script = steps.map((s) => s.name).join(' + ')
       const identity = JSON.stringify([
@@ -268,6 +268,7 @@ export function projectChecks(mode) {
                 'The commit, files or package script changed. Open /checks again.',
               )
             const save = (state, snapshot = actual) => {
+              if (signal.aborted) return
               const latest = store.read(room).list[n - 1]
               if (state) latest.checkpoint = { ...snapshot, ...state }
               else delete latest.checkpoint
@@ -301,7 +302,12 @@ export function projectChecks(mode) {
             })
           },
         })
-        return queue.pump()
+        const execution = queue.pump()
+        if (queue.status(room, n) !== 'Running') {
+          void execution
+          return reply('Checks queued for this account.', [[btn('View queue', '/queue')]])
+        }
+        return execution
       }
       const ticket = {
         identity,

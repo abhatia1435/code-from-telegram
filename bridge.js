@@ -96,6 +96,41 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         (!command && stripped === text && m.reply_to_message?.from?.id !== me.id))
     )
       return
+    // Emergency controls precede authentication, onboarding and settings locks.
+    if (['stop', 'cancel', 'stopall', 'logout', 'signout'].includes(cmd)) {
+      if (['logout', 'signout', 'stopall'].includes(cmd) && !direct)
+        return reply('Manage accounts and all tasks in private chat.')
+      if (cmd === 'logout' || cmd === 'signout') {
+        queue.emergency(arg || 'main')
+        gate.cancel()
+        checks.cancel()
+        release.cancel()
+        return svc?.logout
+          ? svc.logout(arg || 'main', reply)
+          : svc.switchAccount(false, reply)
+      }
+      if (cmd === 'stopall') {
+        queue.emergency()
+        gate.cancel()
+        checks.cancel()
+        release.cancel()
+        return reply(
+          'Stopped all tasks and cleared waiting requests. Check for partial changes.',
+        )
+      }
+      const emergencyRoom =
+        profile() + '/' + m.chat.id + '/' + (m.is_topic_message ? m.message_thread_id : 0)
+      const selected = store.read(emergencyRoom).active
+      const stopped = queue.stop(emergencyRoom, selected, arg)
+      if (!arg) queue.clear((j) => j.room === emergencyRoom && j.n === selected)
+      return reply(
+        stopped
+          ? 'Stopped this task and cleared its waiting requests. Check for partial changes.'
+          : arg
+            ? 'That task is no longer running.'
+            : 'Nothing running here. Waiting requests cleared.',
+      )
+    }
     if (cmd === 'help' && !svc?.onboarding) return reply(help, [back])
     if (cmd === 'health')
       return reply(
@@ -112,7 +147,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     if (cmd === 'tune') cmd = 'alerts'
     if (
       !direct &&
-      ['inspect', 'setup', 'agents', 'signin', 'signout', 'browser', 'device', 'alerts'].includes(
+      ['inspect', 'setup', 'agents', 'signin', 'signout', 'browser', 'device', 'alerts', 'routing'].includes(
         cmd,
       )
     )
@@ -135,27 +170,18 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         arg = cmd === 'login' ? method : arg + ' ' + method
       }
     }
-    if (cmd === 'addaccount' || (cmd === 'logout' && arg)) {
+    if (cmd === 'addaccount') {
       if (!direct) return reply('Manage accounts in private chat.')
-      if (
-        queue.current ||
-        (queue.jobs.length && !(queue.paused && cmd === 'addaccount')) ||
-        locks.size ||
-        svc.busy?.()
-      )
-        return reply('Wait for queued work or login to finish.')
-      return cmd === 'addaccount' ? svc.add(arg, reply) : svc.logout(arg, reply)
+      return svc.add(arg, reply)
     }
-    if (cmd === 'login' || cmd === 'logout') {
+    if (cmd === 'login') {
       if (!direct) return reply('Use this in a private message.')
-      if (svc.busy?.() || queue.current || locks.size || (queue.jobs.length && !queue.paused))
-        return reply('Wait for queued work to finish.')
-      if (cmd === 'login' && arg && !['browser', 'device'].includes(arg))
+      if (arg && !['browser', 'device'].includes(arg))
         return reply('Use /login browser on the bot PC or /login device for a device code.')
       const method = arg || (process.platform === 'win32' ? 'browser' : 'device')
-      return svc.switchAccount(cmd === 'login', reply, method)
+      return svc.switchAccount(true, reply, method)
     }
-    if (svc?.busy()) return reply('Sign-in change in progress.')
+    // Other accounts remain usable during a sign-in change.
     if (cmd === 'agents') cmd = 'provider'
     const alias =
       cmd === 'provider' && ['claude-open', 'gemini-open'].includes(arg)
@@ -299,7 +325,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     const view = state.views?.[project]
     if (cmd === 'release') {
       if (!direct) return reply('Prepare releases in private chat.')
-      if (locks.has(room) || queue.jobs.length || session?.plan || svc.busy?.())
+      if (locks.has(room) || queue.workspaceBusy(session?.workspace) || session?.plan)
         return reply('Finish pending work before preparing a release.', [back])
       locks.add(room)
       try {
@@ -335,7 +361,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         message: m,
         profile: profile(),
         n: state.active,
-        busy: locks.size > 0,
+        busy: locks.has(room),
       })
     if (cmd === 'grant')
       return gate.decide({
@@ -686,16 +712,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       cmd = 'ask'
       arg = 'I chose option ' + (Number(index) + 1) + ': ' + choice.options[index]
     }
-    if (cmd === 'stop' || cmd === 'cancel') {
-      if (!queue.stop(room, state.active, arg)) return reply('Nothing running here.')
-      return reply('Stop requested. Check for partial changes. Pending requests will continue.')
-    }
     if (cmd === 'queue') {
       if (arg === 'clear') {
         queue.clear(
           (j) =>
-            (j.room === room && j.n === state.active) ||
-            (direct && queue.paused && j.profile === profile()),
+            (j.room === room && j.n === state.active) || (direct && j.profile === profile()),
         )
         return reply('Waiting requests cleared.', [back])
       }
@@ -706,23 +727,35 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           )
         return reply('Resumed. Interrupted work was skipped to avoid duplicate changes.')
       }
+      const visible = direct ? queue.jobs.filter((j) => j.profile === profile()) : pending
       return reply(
         '**Task queue**\n\n' +
           (queue.paused
             ? 'Paused after restart. DM /queue resume to skip interrupted work and run waiting jobs.\n'
             : '') +
-          (pending
+          (visible
             .map(
               (j) =>
-                (j.started ? 'Running   ' : 'Waiting   ') +
-                strong(state.list[j.n - 1]?.name || 'Conversation') +
+                (j.started
+                  ? 'Running   '
+                  : queue.blocked(j)
+                    ? 'Blocked · check account/settings   '
+                    : 'Waiting   ') +
+                strong(store.read(j.room).list[j.n - 1]?.name || 'Conversation') +
                 '\n' +
                 (title(j.request) || 'Attachment'),
             )
             .join('\n\n') || 'The queue is empty.'),
         [
-          ...(pending.some((j) => !j.started) ? [[btn('Clear waiting', '/queue clear')]] : []),
-          ...(queue.paused && direct ? [[btn('Resume queue', '/queue resume')]] : []),
+          ...(visible.some((j) => !j.started)
+            ? [[btn('Clear waiting', '/queue clear')]]
+            : []),
+          ...(queue.paused && direct && visible.length
+            ? [[btn('Resume queue', '/queue resume')]]
+            : []),
+          ...(direct && visible.length
+            ? [[btn('Stop all tasks', '/stopall', 'danger')]]
+            : []),
           back,
         ],
       )
@@ -740,7 +773,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           svc,
           reply,
           direct,
-          busy: queue.jobs.length > 0,
+          busy: queue.workspaceBusy,
         })
       } finally {
         locks.delete(room)
@@ -766,6 +799,8 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         locks.delete(room)
       }
     }
+    const steering = cmd === 'steer' || (!cmd && Boolean(queue.running(room, state.active)))
+    if (cmd === 'steer') cmd = 'ask'
     const override = ['plan', 'research', 'discovery', 'auto'].includes(cmd) ? cmd : undefined
     if (override) cmd = 'ask'
     const compact = cmd === 'compact'
@@ -893,15 +928,42 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       context: action ? plan.source.context : { reply: content(quoted), selection: m.quote?.text },
     }
     const submit = (permission) => {
+      if (steering) {
+        const interrupted = queue.running(room, state.active)
+        if (interrupted) {
+          const previous =
+            queue
+              .local(room, state.active)
+              .filter((j) => j.steering)
+              .at(-1) || interrupted
+          job.steering = true
+          job.request =
+            previous.request +
+            '\n\nOwner update (continue the same task, incorporating this change):\n' +
+            request
+          job.context = { ...previous.context, ...job.context }
+          job.files = [...(previous.files || []), ...job.files]
+          queue.stop(room, state.active)
+        }
+      }
       if (queue.paused || queue.jobs.length >= 20)
         return reply('Queue unavailable. Please resend later.')
       queue.enqueue({ ...job, permission })
 
-      if (queue.current)
-        return reply('**Added to the queue**\nPosition ' + (queue.jobs.length - 1), [
-          [btn('View queue', '/queue')],
-        ])
-      return queue.pump()
+      const hadRunning = Boolean(queue.current)
+      const execution = queue.pump()
+      if (hadRunning) {
+        void execution
+        return reply(
+          steering
+            ? 'Update received. Restarting this turn with your correction and saved conversation.'
+            : queue.status(room, state.active) === 'Running'
+              ? 'Started in parallel.'
+              : 'Queued for this account or workspace.',
+          [[btn('View queue', '/queue')]],
+        )
+      }
+      return execution
     }
     if (
       direct &&

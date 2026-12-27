@@ -54,7 +54,10 @@ export const commandList = Object.entries({
   budget: 'Daily project token limit in private chat',
   history: 'Recent tasks in this session',
   queue: 'View pending work',
-  stop: 'Interrupt this task',
+  stop: 'Stop task and clear its waiting requests',
+  stopall: 'Emergency stop all tasks',
+  steer: 'Correct the running task',
+  routing: 'Experimental automatic Codex account routing',
   health: 'Check the host and connection',
   search: 'Find a conversation',
   rename: 'Rename the current session',
@@ -69,7 +72,7 @@ export const commandList = Object.entries({
 }).map(([command, description]) => ({ command, description }))
 
 export const basicCommands = commandList.filter(({ command }) =>
-  'menu new sessions provider model effort accounts usage access project stop mode setup help'
+  'menu new sessions provider model effort accounts usage access project stop stopall mode setup help'
     .split(' ')
     .includes(command),
 )
@@ -170,7 +173,8 @@ export function panel({ state, svc, mode, direct, paused, busy, heading, taskSta
       ],
       [btn('Projects', '/project'), btn('Settings', '/settings'), btn('Help', '/help')],
       ...(s?.plan ? [[btn('Pending plan', '/proposal')]] : []),
-      ...(status === 'Paused' ? [[btn('Recover queue', '/queue')]] : []),
+      ...(['Running', 'Queued', 'Blocked', 'Paused'].includes(status)
+        ? [[btn('Queue', '/queue'), ...(direct ? [btn('Stop all', '/stopall', 'danger')] : [])]] : []),
       [btn('Advanced mode', '/mode advanced')],
     ]
     return [lines.join('\n'), basic]

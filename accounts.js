@@ -74,6 +74,31 @@ export function accounts(options, create = services) {
     if (!slot) throw Error('Unknown account')
     return slot
   }
+  const autoRouting = () => store.read('account-routing').mode === 'auto'
+  async function chooseAccount(preferred = 'main') {
+    if (!autoRouting()) return preferred
+    async function remaining(name) {
+      const slot = slots.get(name)
+      if (!slot?.profile() || slot.busy()) return null
+      let timer
+      try {
+        const rows = await Promise.race([
+          slot.usage(),
+          new Promise((resolve) => { timer = setTimeout(() => resolve([]), 5000) }),
+        ])
+        return rows.length && rows.every(row => Number.isFinite(row.left))
+          ? Math.min(...rows.map(row => row.left)) : null
+      } catch { return null } finally { clearTimeout(timer) }
+    }
+    const left = await remaining(preferred)
+    // Unknown limits are not evidence of exhaustion. Keep the owner's selection.
+    if (left === null || left > 0) return preferred
+    const names = [...slots.keys()]
+    const offset = Math.max(0, names.indexOf(preferred))
+    const next = [...names.slice(offset + 1), ...names.slice(0, offset)]
+    const candidates = await Promise.all(next.map(async name => ({ name, left: await remaining(name) })))
+    return candidates.find(row => row.left !== null && row.left > 0)?.name
+  }
   async function dashboard(active, reply) {
     const rows = await Promise.all(
       [...slots].map(async ([name, s]) => ({ name, ...(await accountInfo(s)) })),
@@ -99,6 +124,7 @@ export function accounts(options, create = services) {
         ...keys,
         [btn('Refresh', '/accounts'), btn('Add account', '/addaccount')],
         [btn('Alert settings', '/alerts')],
+        [btn('Routing · ' + (autoRouting() ? 'auto (experimental)' : 'manual'), '/routing')],
         back,
       ],
     )
@@ -144,6 +170,14 @@ export function accounts(options, create = services) {
     )
   }
   function onboarding(cmd, arg, reply, plain) {
+    if (cmd === 'routing') {
+      if (['auto', 'manual'].includes(arg)) store.write('account-routing', { mode: arg })
+      return reply(
+        '**Account routing · ' + (autoRouting() ? 'automatic (experimental)' : 'manual') + '**\n\n' +
+        'Automatic mode checks ordinary private Codex tasks before starting. An exhausted login switches to the next connected login with known capacity. Threads stay separate; failed tasks are not replayed. Approved plans and checks keep their selected login.',
+        [[btn('Automatic', '/routing auto'), btn('Manual', '/routing manual')], back],
+      )
+    }
     if (namingUntil && !cmd && plain) {
       const expired = Date.now() >= namingUntil
       namingUntil = 0
@@ -233,6 +267,8 @@ export function accounts(options, create = services) {
     modelsByAgent: models,
     native: options.native,
     select,
+    autoRouting,
+    chooseAccount,
     accountLabel,
     add,
     dashboard,
@@ -251,7 +287,7 @@ export function accounts(options, create = services) {
     },
     monitor,
     async logout(name, reply) {
-      if (changing || !slots.has(name)) return reply('Choose a login from /accounts.')
+      if (!slots.has(name)) return reply('Choose a login from /accounts.')
       return select(name).switchAccount(false, reply)
     },
   }

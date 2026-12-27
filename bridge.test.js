@@ -113,10 +113,14 @@ test('busy session can be cancelled only by the owner', async () => {
 test('sessions switch during work without losing selection, threads or other queued work', async () => {
   const store = sessions(':memory:')
   const running = []
-  const { msg, sends, keys } = fixture({ store, run: (turn) => new Promise(resolve => {
-    running.push({ turn, resolve })
-    turn.signal.addEventListener('abort', () => resolve('stopped'), { once: true })
-  }) })
+  const { msg, sends, keys } = fixture({
+    store,
+    run: (turn) =>
+      new Promise((resolve) => {
+        running.push({ turn, resolve })
+        turn.signal.addEventListener('abort', () => resolve('stopped'), { once: true })
+      }),
+  })
   await msg('/new Alpha')
   const first = msg('/ask A')
   await msg('/new Beta')
@@ -124,10 +128,21 @@ test('sessions switch during work without losing selection, threads or other que
   await msg('/status')
   assert.match(sends.at(-1), /Queued$/)
   await msg('/sessions')
-  assert.ok(keys.at(-1).flat().some(k => /Alpha · Running/.test(k.text)))
-  assert.ok(keys.at(-1).flat().some(k => /Beta · Queued/.test(k.text)))
+  assert.ok(
+    keys
+      .at(-1)
+      .flat()
+      .some((k) => /Alpha · Running/.test(k.text)),
+  )
+  assert.ok(
+    keys
+      .at(-1)
+      .flat()
+      .some((k) => /Beta · Queued/.test(k.text)),
+  )
   await msg('/stop')
   assert.equal(running[0].turn.signal.aborted, false)
+  await msg('/ask B') // Stop also cleared Beta's waiting request.
   await msg('/delete 1')
   assert.match(sends.at(-1), /Busy/)
   running[0].turn.save('thread-alpha')
@@ -144,7 +159,7 @@ test('sessions switch during work without losing selection, threads or other que
   assert.equal(store.read('jobs').queue[0].n, 2)
   await msg('/use 2')
   await msg('/stop')
-  await new Promise(resolve => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
   const state = store.read('test/-10/0')
   assert.equal(state.active, 2)
   assert.equal(state.list[0].id, 'thread-alpha')
@@ -160,10 +175,16 @@ test('completion cannot overwrite another session settings or pinned workspace',
     busy: () => false,
     model: 'default', models: async () => [{ name: 'other', efforts: ['high'] }],
   }
-  const { msg } = fixture({ store, svc, run: t => {
-    turn = t
-    return new Promise(resolve => { finish = resolve })
-  } })
+  const { msg } = fixture({
+    store,
+    svc,
+    run: (t) => {
+      turn = t
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    },
+  })
   await msg('/new Alpha')
   svc.workspace = 'C:/project-b'
   const first = msg('/ask A')
@@ -204,14 +225,17 @@ test('restart preserves session metadata and resumes only waiting work', async (
   store = sessions(path)
   const f = fixture({ store })
   await f.msg('/queue resume', { chat: { id: 1, type: 'private' } })
-  await new Promise(resolve => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
   assert.equal(f.turns.length, 1)
   assert.equal(f.turns[0].id, 'thread-b')
   assert.equal(f.turns[0].workspace, 'C:/b')
   assert.equal(f.turns[0].model, 'chosen')
   assert.equal(f.turns[0].effort, 'high')
   assert.equal(store.read(room).active, 2)
-  assert.deepEqual(store.read(room).list.map(s => s.uid), state.list.map(s => s.uid))
+  assert.deepEqual(
+    store.read(room).list.map((s) => s.uid),
+    state.list.map((s) => s.uid),
+  )
   assert.ok(store.search(room, 'alpha history').has(1))
   assert.equal(store.read('jobs').queue.length, 0)
   store.close()
@@ -221,13 +245,24 @@ test('async settings save preserves another session finishing in the meantime', 
   const store = sessions(':memory:')
   let finish, releaseModels, runningTurn
   const svc = {
-    profile: () => 'test', home: () => 'isolated', busy: () => false,
-    models: () => new Promise(resolve => { releaseModels = resolve }),
+    profile: () => 'test',
+    home: () => 'isolated',
+    busy: () => false,
+    models: () =>
+      new Promise((resolve) => {
+        releaseModels = resolve
+      }),
   }
-  const f = fixture({ store, svc, run: turn => {
-    runningTurn = turn
-    return new Promise(resolve => { finish = resolve })
-  } })
+  const f = fixture({
+    store,
+    svc,
+    run: (turn) => {
+      runningTurn = turn
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    },
+  })
   await f.msg('/new Alpha')
   const work = f.msg('/ask A')
   await f.msg('/new Beta')
@@ -538,4 +573,70 @@ test('browser login requires isolated storage and propagates failed sign-ins', a
   await assert.rejects(browserLogin('.', undefined, start(0)), /Missing bot home/)
   await assert.rejects(browserLogin('.', 'bot-home', start(1)), /failed/)
   await browserLogin('.', 'bot-home', start(0))
+})
+
+test('plain messages steer a running turn with the original request and saved thread', async () => {
+  const running = []
+  const f = fixture({
+    run: (turn) =>
+      new Promise((resolve) => {
+        running.push({ turn, resolve })
+        turn.save('thread-steer')
+      }),
+  })
+  const first = f.msg('Build the project', dm)
+  await f.msg('Use a compact layout', dm)
+  await first
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(running.length, 2)
+  assert.equal(running[0].turn.signal.aborted, true)
+  assert.equal(running[1].turn.id, 'thread-steer')
+  assert.match(running[1].turn.request, /Build the project/)
+  assert.match(running[1].turn.request, /Use a compact layout/)
+  await f.msg('/stop', dm)
+})
+
+test('logout bypasses busy services and cancels uncooperative account work', async () => {
+  let busy = false,
+    turn,
+    loggedOut
+  const f = fixture({
+    svc: {
+      profile: () => 'owner',
+      busy: () => busy,
+      home: () => '/test',
+      logout: async (name) => {
+        loggedOut = name
+      },
+    },
+    run: (t) => {
+      turn = t
+      return new Promise(() => {})
+    },
+  })
+  const first = f.msg('/ask work', dm)
+  busy = true
+  await f.msg('/logout main', dm)
+  assert.equal(loggedOut, 'main')
+  assert.equal(turn.signal.aborted, true)
+  await first
+})
+
+test('emergency stop remains available during account changes and rejects other senders', async () => {
+  let busy = false,
+    turn
+  const f = fixture({
+    svc: { profile: () => 'owner', busy: () => busy, home: () => '/test' },
+    run: (t) => {
+      turn = t
+      return new Promise(() => {})
+    },
+  })
+  const first = f.msg('/ask work', dm)
+  busy = true
+  await f.msg('/stopall', { ...dm, from: { id: 2 } })
+  assert.equal(turn.signal.aborted, false)
+  await f.msg('/stopall', dm)
+  assert.equal(turn.signal.aborted, true)
+  await first
 })

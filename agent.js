@@ -1,3 +1,4 @@
+import { terminate } from './process-control.js'
 import { launch } from './codex.js'
 import { createInterface } from 'node:readline'
 import { providerOutput } from './provider-output.js'
@@ -48,7 +49,7 @@ export async function runAgent(
     child.once('close', resolve)
   })
   const cancel = () => {
-    child.kill()
+    terminate(child)
     child.stdout.destroy()
   }
   signal.addEventListener('abort', cancel, { once: true })

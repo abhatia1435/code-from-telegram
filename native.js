@@ -1,3 +1,4 @@
+import { terminate } from './process-control.js'
 import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -89,13 +90,19 @@ async function invoke(bin, args, cwd, env, input, signal, start) {
     args.unshift(bin)
     bin = process.execPath
   }
-  const child = start(bin, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  const child = start(bin, args, {
+    cwd,
+    env,
+    windowsHide: true,
+    detached: process.platform !== 'win32',
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
   const done = new Promise((resolve) => {
     child.once('error', () => resolve(-1))
     child.once('close', resolve)
   })
   const stop = () => {
-    child.kill()
+    terminate(child)
     child.stdout.destroy()
   }
   signal.addEventListener('abort', stop, { once: true })

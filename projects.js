@@ -115,7 +115,7 @@ export async function projectCommand({ cmd, arg, state, room, store, svc, reply,
     )
   }
   if (!catalog.names.includes(name)) return reply('Choose an allowed project from /project.')
-  if (cmd === 'worktree' && busy)
+  if (cmd === 'worktree' && (typeof busy === 'function' ? busy(catalog.directory(name)) : busy))
     return reply('Wait for the running task to finish before creating a worktree.')
   let extra
   try {

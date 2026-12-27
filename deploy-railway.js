@@ -8,7 +8,7 @@ import { promptSettings } from './install.js'
 
 // Never upload a working checkout. Only ship the runtime and build inputs.
 const modules =
-  'accounts agent permissions usage attachments bridge checks codex commands errors groups index install native planning poll projects provider-output providers railway-start release runtime services sessions storage task-queue task-runner team telegram ui verification'
+  'accounts agent permissions process-control usage attachments bridge checks codex commands errors groups index install native planning poll projects provider-output providers railway-start release runtime services sessions storage task-queue task-runner team telegram ui verification'
 export function prepare(dir) {
   for (const name of [
     'package.json',

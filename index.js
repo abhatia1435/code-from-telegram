@@ -31,7 +31,10 @@ async function api(method, params = {}, signal = AbortSignal.timeout(45000)) {
   const data = await response.json()
   if (!data.ok)
     throw Object.assign(Error(method + ' failed (' + response.status + ')'), {
-      missing: /message to edit not found|message can't be edited/i.test(data.description || ''),
+      telegramCode: data.error_code || response.status,
+      missing: /message to edit not found|message can't be edited/i.test(
+        data.description || '',
+      ),
       unchanged: data.description?.includes('message is not modified'),
     })
   if (
@@ -121,6 +124,16 @@ export async function main() {
     store.write('telegram-health', health)
   }
   recordHealth = record
+  const hostHealth = svc.health
+  svc.health = async () =>
+    (await hostHealth()) +
+    '\nTelegram poll: ' +
+    (health.lastPoll
+      ? Math.floor((Date.now() - health.lastPoll) / 1000) + 's ago'
+      : 'starting') +
+    (health.failures
+      ? '\nFailures: ' + health.failures + ' · ' + (health.lastError || 'unknown')
+      : '')
   let offset
   for (;;) {
     try {
@@ -141,10 +154,8 @@ export async function main() {
               ).catch(() => {})
           })
       }
-    } catch {
-      console.error(
-        'Polling failed. Check network, webhook and duplicate instances. Retrying in 5s.',
-      )
+    } catch (error) {
+      console.error(error.message + '. Retrying in 5s.')
       await sleep(5000)
     }
   }

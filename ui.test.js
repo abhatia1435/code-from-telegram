@@ -143,7 +143,7 @@ test('long tasks refresh capacity and put the footer on every reply page', async
   assert.equal(calls.length, 3)
 })
 
-test('short tasks skip capacity; failed capacity reads preserve the answer', async (t) => {
+test('every task reads capacity; failed reads preserve the answer', async (t) => {
   let now = 0, reads = 0
   t.mock.method(Date, 'now', () => now)
   const calls = []
@@ -153,11 +153,28 @@ test('short tasks skip capacity; failed capacity reads preserve the answer', asy
   short.capacity(read)
   now = 299999
   await short.finish('Done')
-  assert.equal(reads, 0)
+  assert.equal(reads, 1)
   const long = tg.progress({ chat: { id: 1 } }, 1)
   long.capacity(read)
   now += 300000
   await long.finish('Still done')
-  assert.equal(reads, 1)
+  assert.equal(reads, 2)
   assert.match(calls.at(-1).text, /Still done[\s\S]*Capacity unavailable$/)
+})
+
+test('short answers include remaining limits and hung capacity reads have a delivery deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls = []
+  const tg = telegram(async (_, p) => { calls.push(p); return { message_id: 1 } })
+  const short = tg.progress({ chat: { id: 1 } }, 1)
+  short.capacity(async () => '5-hour • 42% remaining\nWeekly • 60% remaining')
+  short.usage(15)
+  await short.finish('Done')
+  assert.match(calls.at(-1).text, /15 tokens[\s\S]*5-hour • 42% remaining\nWeekly • 60% remaining$/)
+  const hung = tg.progress({ chat: { id: 1 } }, 1)
+  hung.capacity(() => new Promise(() => {}))
+  const done = hung.finish('Answer preserved')
+  t.mock.timers.tick(5000)
+  await done
+  assert.match(calls.at(-1).text, /Answer preserved[\s\S]*Capacity unavailable$/)
 })

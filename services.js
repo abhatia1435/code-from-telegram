@@ -1,6 +1,6 @@
 import { browserLogin, rpc } from './codex.js'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { freemem, totalmem } from 'node:os'
 import { statfsSync } from 'node:fs'
@@ -71,15 +71,30 @@ export async function alerts(rows, state, notify, preferences = {}) {
   }
 }
 
-export function services({ store, root, workspace, mode, model, notify, slot = 'main' }) {
+export function services({
+  store,
+  root,
+  workspace,
+  mode,
+  model,
+  notify,
+  slot = 'main',
+  transport = rpc,
+  loginBrowser = browserLogin,
+}) {
   const configuredModel = model
-  let profile, plan
+  let profile, plan, changeController
+  let generation = 0
+  let accountController = new AbortController()
   let changing = false,
     checking
   const home = () => join(root, 'codex')
-  const call = (method) => rpc(workspace, home(), (send) => send(method))
+  const call = (method) => transport(workspace, home(), (send) => send(method),
+    AbortSignal.any([accountController.signal, AbortSignal.timeout(45000)]))
   async function refresh() {
+    const version = generation
     const { account } = await call('account/read')
+    if (version !== generation) return Boolean(profile)
     plan = account?.planType
     profile = account?.email
       ? createHash('sha256').update(account.email.toLowerCase()).digest('hex')
@@ -87,7 +102,7 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
     model = configuredModel
     if (profile && !model) {
       const catalog = await call('model/list').catch(() => null)
-      model = catalog?.data.find((entry) => entry.isDefault && !entry.hidden)?.model
+      if (version === generation) model = catalog?.data.find((entry) => entry.isDefault && !entry.hidden)?.model
     }
     return Boolean(profile)
   }
@@ -109,7 +124,8 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
     workspace,
     check,
     plan: () => plan,
-    usage: async () => (profile && !changing ? limits(await call('account/rateLimits/read')) : []),
+    usage: async () =>
+      profile && !changing ? limits(await call('account/rateLimits/read')) : [],
     async capacity() {
       if (!profile || changing) return 'Capacity unavailable'
       const data = await call('account/rateLimits/read')
@@ -132,9 +148,7 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
           .join('\n') || 'Capacity unavailable'
       )
     },
-    get model() {
-      return model
-    },
+    get model() { return model },
     refresh,
     profile: () => profile,
     busy: () => changing,
@@ -149,7 +163,6 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
     health: async () => {
       const disk = statfsSync(workspace)
       const gb = (n) => (n / 2 ** 30).toFixed(1)
-      const account = await call('account/read').catch(() => null)
       return [
         'Bridge up ' + Math.floor(process.uptime() / 60) + ' min',
         'Free RAM ' +
@@ -160,24 +173,44 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
           gb(disk.bavail * disk.bsize) +
           ' GiB free',
         'Codex ' +
-          (account?.account?.type || 'unavailable') +
+          (profile ? 'connected' : 'signed out') +
           ' · ' +
           (profile ? 'isolated login' : 'signed out'),
       ].join('\n')
     },
     async switchAccount(login, reply, method = 'device') {
+      if (!login) {
+        const version = ++generation
+        accountController.abort()
+        accountController = new AbortController()
+        changeController?.abort()
+        profile = undefined
+        plan = undefined
+        changing = true
+        // File-backed credentials are removed even when the provider RPC is stuck.
+        try {
+          await rm(join(home(), 'auth.json'), { force: true })
+        } finally {
+          if (version === generation) changing = false
+        }
+        return reply(
+          'Bot signed out. Its tasks stopped and waiting requests cleared. Desktop unchanged.',
+        )
+      }
       if (changing) return reply('Account change already running.')
-      if (!login && !profile) return reply('Already signed out.')
-      if (login && profile) return reply('Use /logout before switching bot accounts.')
+      if (profile) return reply('Use /logout before switching bot accounts.')
       changing = true
+      const controller = new AbortController()
+      changeController = controller
+      const version = ++generation
       try {
         if (login && method === 'browser') {
           await reply(
             'Finish sign-in in the browser on the bot PC. Select your intended workspace there.',
           )
-          await browserLogin(workspace, home())
+          await loginBrowser(workspace, home(), undefined, controller.signal)
         } else if (login) {
-          await rpc(
+          await transport(
             workspace,
             home(),
             async (send, wait) => {
@@ -194,13 +227,11 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
               const done = await result
               if (!done.success || done.loginId !== auth.loginId) throw Error('Login failed')
             },
-            AbortSignal.timeout(900000),
+            AbortSignal.any([controller.signal, AbortSignal.timeout(900000)]),
           )
-        } else {
-          await call('account/logout')
-          profile = undefined
         }
 
+        controller.signal.throwIfAborted()
         if (login && !(await refresh())) throw Error('Account unavailable')
         return reply(
           profile
@@ -208,7 +239,10 @@ export function services({ store, root, workspace, mode, model, notify, slot = '
             : 'Bot signed out. Desktop unchanged.',
         )
       } finally {
-        changing = false
+        if (version === generation) {
+          changing = false
+          changeController = undefined
+        }
       }
     },
   }

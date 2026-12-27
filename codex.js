@@ -1,3 +1,4 @@
+import { terminate } from './process-control.js'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { globSync } from 'node:fs'
@@ -26,6 +27,7 @@ export function launch(args, cwd, home) {
     cwd,
     env,
     windowsHide: true,
+    detached: process.platform !== 'win32',
     stdio: ['pipe', 'pipe', 'ignore'],
   })
   child.stdin.on('error', () => {})
@@ -34,12 +36,15 @@ export function launch(args, cwd, home) {
 
 // Codex opens the host's browser and handles its own loopback callback.
 // Keep the authorization URL and credentials out of Telegram and process logs.
-export async function browserLogin(workspace, home, start = launch) {
+export async function browserLogin(workspace, home, start = launch, signal) {
   if (!home) throw Error('Missing bot home')
+  signal?.throwIfAborted()
   const child = start(['login'], workspace, home)
+  const stop = () => terminate(child)
+  signal?.addEventListener('abort', stop, { once: true })
   child.stdout.resume()
   child.stdin.end()
-  const timer = setTimeout(() => child.kill(), 900000)
+  const timer = setTimeout(() => terminate(child), 900000)
   try {
     const code = await new Promise((resolve, reject) => {
       child.once('error', reject)
@@ -48,6 +53,7 @@ export async function browserLogin(workspace, home, start = launch) {
     if (code !== 0) throw Error('Browser login failed or expired')
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', stop)
   }
 }
 
@@ -66,7 +72,7 @@ export async function rpc(workspace, home, action, signal = AbortSignal.timeout(
     pending.clear()
     child.stdin.end()
     child.stdout.destroy()
-    if (child.exitCode === null) setTimeout(() => child.kill(), 1500).unref()
+    terminate(child)
   }
   signal.addEventListener('abort', close, { once: true })
   child.once('error', close)
@@ -115,7 +121,14 @@ export async function rpc(workspace, home, action, signal = AbortSignal.timeout(
     signal.removeEventListener('abort', close)
     lines.close()
     close()
-    await exited
+    let deadline
+    await Promise.race([
+      exited,
+      new Promise((resolve) => {
+        deadline = setTimeout(resolve, 2000)
+      }),
+    ])
+    clearTimeout(deadline)
   }
 }
 

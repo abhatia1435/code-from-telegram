@@ -114,17 +114,23 @@ export function telegram(api) {
           editing = false
         })
     }, 4000)
-    const finish = async (answer, keys) => {
+    const finish = async (answer, keys, stopped = false) => {
       clearInterval(timer)
       const elapsed = Date.now() - start
       let capacity = ''
-      if (!check && elapsed >= 300000) {
+      if (!stopped && !check) {
+        let timeout
         try {
-          capacity = (await readCapacity?.()) || 'Capacity unavailable'
+          capacity = (await Promise.race([
+            Promise.resolve().then(() => readCapacity?.()),
+            new Promise((resolve) => { timeout = setTimeout(() => resolve('Capacity unavailable'), 5000) }),
+          ])) || 'Capacity unavailable'
         } catch {
           capacity = 'Capacity unavailable'
+        } finally {
+          clearTimeout(timeout)
         }
-      }
+      } else if (stopped && !check) capacity = 'Capacity unavailable · task stopped'
       const summary = trail.length ? activity() + '\n\n' : ''
       return send(
         m,
@@ -147,7 +153,7 @@ export function telegram(api) {
       finish,
       stop: () => {
         trail.length = 0
-        return finish('**Stopped**\nCheck your files for partial changes.')
+        return finish('**Stopped**\nCheck your files for partial changes.', undefined, true)
       },
     }
   }
@@ -161,7 +167,7 @@ export function callbackMessage(q, owner, bot) {
     q.from?.id !== owner ||
     q.from.is_bot ||
     q.message?.from?.id !== bot ||
-    !/^\/(?:download|draft|team|cfg|proposal|approve|reject|revise|memory|groups|disconnect|allowgroup|topics|fresh|project|worktree|balance|tune|agents|mode|access|grant|setup|alerts|inspect|signin|signout|logout|browser|device|addaccount|accounts|account|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|changes|diff|checks|release|tools|budget|history|queue|stop|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
+    !/^\/(?:download|draft|team|cfg|proposal|approve|reject|revise|memory|groups|disconnect|allowgroup|topics|fresh|project|worktree|balance|tune|agents|mode|access|grant|setup|alerts|inspect|signin|signout|logout|browser|device|addaccount|accounts|account|routing|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|changes|diff|checks|release|tools|budget|history|queue|stop|stopall|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
       data,
     )
   )

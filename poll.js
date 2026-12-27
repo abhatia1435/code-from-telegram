@@ -1,3 +1,14 @@
+// Deliberately allowlist diagnostics: fetch errors may contain bot credentials.
+export function pollFailure(error) {
+  const code = error?.telegramCode
+  if (code === 401) return 'unauthorized'
+  if (code === 409) return 'poller-conflict'
+  if (code === 429) return 'rate-limited'
+  if (code >= 500 && code < 600) return 'telegram-unavailable'
+  if (['AbortError', 'TimeoutError'].includes(error?.name)) return 'timeout'
+  return 'network-or-timeout'
+}
+
 // A suspended host can resume with a stale connection and a paused timeout clock.
 // Use wall time as well as the fetch timeout. Ignore late responses after a retry.
 export async function poll(api, offset, status, now = Date.now, interval = 5000) {
@@ -22,9 +33,10 @@ export async function poll(api, offset, status, now = Date.now, interval = 5000)
     ])
     status({ lastPoll: now(), failures: 0 })
     return updates
-  } catch {
-    status({ failedAt: now() })
-    throw Error('Telegram poll failed')
+  } catch (error) {
+    const reason = pollFailure(error)
+    status({ failedAt: now(), lastError: reason })
+    throw Error('Telegram poll failed (' + reason + ')')
   } finally {
     clearInterval(timer)
   }

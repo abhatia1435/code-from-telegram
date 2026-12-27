@@ -150,7 +150,7 @@ Use `/release` for a preview from committed worktree changes. To enable draft pu
 
 **Accounts.** Your first Codex login is called `main`. Use `/addaccount work device` on a remote server. Each login has a separate Codex home. To display friendly names, set `CODEX_ACCOUNT_LABELS='{"main":"Primary","work":"Work team"}'` on the host. Keys identify login directories. Labels appear in private controls. The account picker shows the lower remaining percentage across usage windows. Tap an account to check its reset times in UTC before switching. A short excerpt of the last turn can follow you across agents or logins.
 
-**Alerts.** By default, the bot updates a single silent private message at 10% and 5% remaining. Reset notices are optional. Use `/alerts` to change the threshold or turn warnings off. Account switching and retries are manual.
+**Alerts.** By default, the bot updates a single silent private message at 10% and 5% remaining. Reset notices are optional. Use `/alerts` to change the threshold or turn warnings off. Account switching defaults to manual; `/routing auto` enables experimental quota-based switching. Retries remain manual.
 
 **Files.** Attach an image, text file, PDF, DOCX or XLSX file up to 12 MiB. Document support depends on the tools installed on your host. For voice transcription, install `faster-whisper` and set `WHISPER_PYTHON` to that environment's Python executable.
 
@@ -175,3 +175,15 @@ Run `npm ci` and `npm test` with Node.js 24.2 or newer. Tests use temporary stor
 ## License
 
 [MIT](LICENSE)
+
+## Task control and remaining limits
+
+Every task result includes elapsed time, reported tokens and the executing Codex account's remaining 5-hour and weekly capacity. A failed or slow lookup shows capacity unavailable. Other providers report that capacity is managed by their provider.
+
+Independent accounts and project folders can run concurrently. Shared accounts and overlapping folders stay serial. Stop interrupts the worker process tree and clears that conversation's waiting requests; use `/stopall` in private to stop all work. Sign-out interrupts the selected account's work without blocking other accounts. Inspect partial edits before retrying.
+
+Plain messages during a running task steer it by interrupting and restarting with the original request and correction. Use `/ask next task` to queue a separate request.
+
+**Experimental account routing.** Account selection defaults to manual. In private, use `/routing auto` or Accounts → Routing to enable quota-based switching for ordinary private Codex tasks. When the selected account is exhausted, the next connected account with confirmed capacity handles the task. The footer identifies that account. Threads stay separate, with the last turn handed over. Unknown limits keep the selected account; if no account has confirmed capacity, the task does not start. Failed tasks are never replayed automatically. Approved plans, checks, compaction, desktop imports and group tasks keep the selected account. Use `/routing manual` to disable it.
+
+**Images.** Ask Codex for an image or screenshot in a private chat with write access and the required generation tools. The bot can deliver up to four PNG, JPEG or WebP images per turn, each up to 12 MiB. PNG/JPEG previews include a Download original button; WebP and rejected previews are sent as documents. Generation depends on the agent's available tools. Group chats do not receive automatic exports.
