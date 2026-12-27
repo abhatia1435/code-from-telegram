@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/intro.png" width="100%" alt="Your coding assistant. Now in Telegram. Send a task. Get the result.">
+  <img src=".github/assets/project-in-your-pocket.png" width="100%" alt="Code from Telegram. Your projects. In your pocket. A phone showing an illustrative coding task.">
 </p>
 
 # Code from Telegram
@@ -24,6 +24,16 @@ Code from Telegram connects your own Telegram bot to a coding assistant running 
 **Keep a task moving while you do something else.** Ask Codex: “Run the tests and summarize any failures.” The bot updates its progress in Telegram and sends the result when it finishes.
 
 Each project can have its own conversation. Switch between them and pick up where you left off. Use **Sessions** to return to an earlier chat.
+
+## What it looks like in Telegram
+
+Choose a conversation, switch assistants or change reasoning with the buttons in your chat.
+
+<p align="center">
+  <img src=".github/assets/telegram-controls.png" width="386" alt="Telegram account usage alerts and the Simple menu, with buttons for sessions, model, reasoning, accounts and projects">
+  <br>
+  <sub>Earlier UI example. Account and project names were obscured with AI. Usage alerts have since changed; this is not a screenshot of every v1.0 control.</sub>
+</p>
 
 ## What you need
 
