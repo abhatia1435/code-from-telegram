@@ -1,189 +1,184 @@
 <p align="center">
-  <img src=".github/assets/intro.png" width="100%" alt="Code from Telegram, a self-hosted Telegram bot for Codex CLI and OpenCode">
+  <img src=".github/assets/intro.png" width="100%" alt="Your coding assistant. Now in Telegram. Send a task. Get the result.">
 </p>
 
 # Code from Telegram
 
-**Code from Telegram** is a self-hosted Telegram bot for **OpenAI Codex**, **OpenCode**, **Claude Code** and **Gemini**. Send a screenshot of a bug from your phone, ask Codex to fix it on a separate Git branch and read the test results in the same chat.
+**Give your coding assistant a task from Telegram. Get the result in the same chat.**
 
-Run the bot on Windows, Linux or Railway. With a server or Railway worker, your laptop can stay off. Give each project its own Telegram topic, or keep everything in a private chat and switch with `/sessions`.
+Fix a website bug, ask how your project works, or run its tests without sitting at your computer. Send a message from your phone, follow the progress, and come back to the conversation later.
+
+Code from Telegram connects your own Telegram bot to a coding assistant running on your computer or server. It works with Codex, OpenCode, Claude Code and Gemini. **Codex can edit files. The other assistants currently answer questions and inspect code.**
+
+[Get started](#get-started) · [Everyday uses](#everyday-uses) · [Help and settings](#help-and-settings)
 
 [![Tests](https://github.com/abhatia1435/code-from-telegram/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/abhatia1435/code-from-telegram/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-MIT-16806b)](LICENSE)
 
-[Get started](#get-started) · [Try a task](#try-a-task) · [Commands](#telegram-commands) · [Contribute](#contributing)
+## Everyday uses
 
-## Try a task
+**Fix something when you notice it.** Attach a screenshot and tell Codex: “The contact form fails on mobile. Find the cause, fix it and run the tests.” Editing must be enabled first. Review the changes before putting them on your live site.
 
-Open your bot in Telegram and send these messages one at a time. Try this in a checkout of Code from Telegram, or replace the question with one about your project.
+**Understand code without opening your editor.** Ask: “Where do we calculate delivery charges? Explain it in plain English.” Useful when you need a quick answer about a project.
 
-```text
-/new Test coverage
-Read bridge.test.js. Which tests cover interrupted tasks?
-```
+**Keep a task moving while you do something else.** Ask Codex: “Run the tests and summarize any failures.” The bot updates its progress in Telegram and sends the result when it finishes.
 
-While you're working on another question, start a second conversation.
+Each project can have its own conversation. Switch between them and pick up where you left off. Use **Sessions** to return to an earlier chat.
 
-```text
-/new Release notes
-Summarize the last commit in plain English.
-/sessions
-```
+## What you need
 
-Tap **Test coverage** and ask `What case would you add next?` The bot resumes the first conversation. Chats in the same directory see each other’s edits. Use `/worktree` to start from the last commit in a separate folder.
+- A Telegram account and your own bot, created with [BotFather](https://t.me/BotFather).
+- A computer or server with your project files. It must stay running while tasks work.
+- Access to a supported coding assistant. Provider subscriptions or API charges may apply.
 
-<p align="center">
-  <img src=".github/assets/telegram-controls.png" width="386" alt="Telegram usage alert for five Codex accounts above the Simple menu with buttons for sessions, agents, models and access">
-  <br>
-  <sub>Account limits and the Simple menu. Screenshot edited with AI to hide account and project names.</sub>
-</p>
-
-Tap **Accounts** to check when a limit resets. Tap **Sessions** to resume a task. For a second opinion, open **Advanced mode** and choose a reviewer. The bot updates one progress message as it works.
+The bot is free and open source. You run it yourself; it is not a hosted service. A cloud server can keep it available while your laptop is off, but hosting costs extra. First-time setup involves installing software and signing in to your assistant.
 
 ## Get started
 
-1. Create a dedicated bot with [BotFather](https://t.me/BotFather) using `/newbot`. Keep its token on the host. For Codex, use a ChatGPT account with Codex access.
-2. [Download the source ZIP](https://github.com/abhatia1435/code-from-telegram/archive/refs/heads/main.zip) and extract it, or clone the repo.
+### 1. Download the project
 
-   ```sh
-   git clone https://github.com/abhatia1435/code-from-telegram.git
-   cd code-from-telegram
-   ```
-
-3. Choose **one** host below. The setup wizard asks for your bot token and numeric Telegram user ID. With a new bot you can press Enter instead of entering an ID. Open the pairing link, tap **Start** and confirm your ID on the host within three minutes. Pairing reads pending updates, so use a fresh bot.
-4. In a private chat, send `/setup`. Choose **ChatGPT · Codex**, then **Browser** on your computer or **Device code** on a remote host. Send `/health` to check the connection. If your workspace blocks device codes, see [Codex authentication](https://developers.openai.com/codex/auth/).
-
-### Windows
-
-Double-click **setup.cmd** on Windows 10 or 11. Select an existing project by entering its full path. Press Enter for an empty workspace. The installer downloads a verified copy of Node.js 24 and creates a **Code from Telegram** scheduled task that runs at sign-in. Keep the PC awake.
-
-Run `.\setup.ps1 -Check` in PowerShell to check prerequisites without installing the bot. For a foreground installation run `.\setup.ps1`.
-
-### Linux
-
-Run `bash setup.sh` as an ordinary user on x64 or ARM64 Linux. You need Bash, Git, curl, tar, xz, sha256sum and a systemd user session. The installer adds its own Node.js runtime.
+[Download the ZIP](https://github.com/abhatia1435/code-from-telegram/archive/refs/heads/main.zip) and extract it. If you use Git:
 
 ```sh
-systemctl --user status code-from-telegram
-journalctl --user -u code-from-telegram -f
+git clone https://github.com/abhatia1435/code-from-telegram.git
+cd code-from-telegram
 ```
 
-Use `loginctl enable-linger` for startup before login. Use `bash setup.sh --check` for a temporary check or `bash setup.sh --foreground` without systemd.
+### 2. Install on one computer
 
-### Railway
+**Windows:** double-click `setup.cmd`. Follow the prompts and choose your project folder. The installer sets up Node.js and starts the bot when you sign in. Keep the PC awake.
 
-Install Node.js 24.2 or newer and the [Railway CLI](https://docs.railway.com/cli). Run `railway login` and `node deploy-railway.js --check` first. The check does not create resources.
+**Linux:** run `bash setup.sh` as your normal user. You need Git, Bash, curl, tar, xz, sha256sum and a systemd user session. The installer supplies Node.js.
 
-Run `node deploy-railway.js` to create a **billable Railway project**. The wizard asks before provisioning a worker with a [persistent volume](https://docs.railway.com/volumes) at `/data`. Each run creates a new project. Check the dashboard before retrying a failed setup.
+Use a new bot for setup. Create it with BotFather's `/newbot` command, then enter its token in the installer. Keep the token private. Follow the pairing link and confirm your Telegram account on the computer.
 
-The wizard uploads the application and build files. Your PC's repositories, logins and sessions stay on your PC. Put a checkout on the volume, set `WORKSPACE` to its absolute path and sign in on the new host. Keep one replica and one active poller per bot token. A public domain is unnecessary.
+<details>
+<summary>Run on Railway, macOS or a custom server</summary>
 
-For a migration, use `node deploy-railway.js --standby` instead. It provisions a worker with polling disabled. Set `CFT_GITHUB_REPOS` to a JSON map such as `{"app":"owner/repo"}`. The worker checks out missing projects under `/data/bridge/workspace` and verifies existing origins on startup. Existing copies keep their local changes. Run Git yourself to fetch updates.
+**Railway:** install Node.js 24.2 or newer and the [Railway CLI](https://docs.railway.com/cli), then run:
 
-For private repositories, use a read-only, repository-scoped `CFT_GITHUB_TOKEN` for initial checkout or stage the checkout on the volume yourself. Keep credentials out of remote URLs. Sign in to each CLI as the worker user (`node` with `HOME=/data/home`). Codex stores its main login in `/data/bridge/codex` and extra logins in `/data/bridge/accounts/<name>/codex`. Back up the entire volume.
+```sh
+railway login
+node deploy-railway.js --check
+node deploy-railway.js
+```
 
-Before switching hosts, set `TELEGRAM_OWNER_ID` and `TELEGRAM_BOT_TOKEN` on the new worker. Stop the old poller, change `CFT_STANDBY` to `0`, redeploy and send `/health`. To roll back, put the worker back in standby and wait for polling to stop before restarting the previous host.
+The last command creates a billable project after confirmation. It sets up one worker and persistent storage. Each run creates a new project, so check the dashboard before retrying. Your local files and assistant logins are not copied. Add your project and sign in on the server. Run only one bot instance per Telegram token.
 
-### Manual installation
+**macOS or custom service:** install Git and Node.js 24.2 or newer. Run `npm ci`, copy [`.env.example`](.env.example) to `~/.code-from-telegram/.env`, fill in your bot settings, then run `npm start`. Restrict that settings file to your OS account.
 
-For macOS or a custom service, install Git and Node.js 24.2 or newer. Run `npm ci`. Copy [`.env.example`](.env.example) to `~/.code-from-telegram/.env`, restrict the file to your OS account and set your token, owner ID and workspace. Start with `npm start`.
+</details>
 
-## Access and privacy
+### 3. Connect your assistant
 
-Only your Telegram user ID can issue commands or use buttons. The installer starts in **read-only** mode. To let Codex edit a project, change the host settings and restart the bot.
+Open your bot in a private Telegram chat and send `/setup`. Choose Codex and follow the sign-in instructions. Start with one assistant; you can add others later.
+
+Send this first:
+
+```text
+Read this project and explain what it does in five sentences. Do not change any files.
+```
+
+New installations start in **read-only mode**, so this is a useful first check.
+
+### 4. Allow edits when you are ready
+
+To let Codex change project files, set these values in the bot's `.env` file and restart it:
 
 ```dotenv
 WORKSPACE=/absolute/path/to/your/project
 ACCESS=workspace-write
 ```
 
-Use `/access` in a private chat to restrict the current session. **Ask me** requests approval for the entire task. Once approved, Codex can run commands without asking about each one. The approval expires after two minutes. With `ACCESS=confirm-full`, every new chat starts read-only. Open `/access` and confirm **Full access** to allow that chat to use all files and commands available to the bot’s OS account. This includes credentials and other projects. `ACCESS=danger-full-access` gives that permission by default.
+Replace the example path with your project folder. Use version control and review changes before publishing them. Stopping a task does not undo edits it has already made.
 
-Some Linux container hosts block the namespaces Codex uses for sandboxed commands. If a test read fails with a namespace error, set `CFT_READONLY_LANDLOCK=1` and test again with a disposable file. This selects the pinned Codex version’s legacy Landlock backend for read-only tasks. It does not enable sandboxed writes. Use a host that supports namespaces for workspace-only editing.
+## During a task
 
-Keep secrets outside the workspace. Treat attachments and quoted messages as untrusted. Prompts and selected context go to the configured provider. Check your project's data-sharing rules before using a second provider.
+You can use normal language. You do not need to memorize a command list.
 
-**Groups.** Add the bot to a group and send `/connect@YourBotUsername`. Mention it or reply to a message with `/ask` and a question. Group members can see the replies. Each forum topic has a separate session list. See [Telegram's bot privacy settings](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get).
+- Send another message to correct a running task. The bot restarts that turn with your update.
+- Use `/ask` followed by a new request to queue a separate task.
+- Tap **Stop** to interrupt the task and clear its waiting requests.
+- Open **Sessions** to resume a conversation, or **Projects** to change projects.
 
-## Agents and reviews
+Results end with elapsed time and reported token use. Separate alerts tell you when account capacity is getting low. A short message tells you when the bot switches accounts.
 
-| Agent | Setup | What it can do |
-| --- | --- | --- |
-| Codex CLI | Use `/setup` and sign in. | Inspect files, read attachments and make changes within the host's access limit. |
-| OpenCode | Install [OpenCode](https://opencode.ai/docs/) under the bot's OS account. Sign in and set `OPENCODE_MODEL=provider/model` using a name from `opencode models`. | Answer text questions and inspect code. The bot blocks edits and shell commands for this provider. |
-| Claude Code | Install the Claude CLI and sign in on the host. Set `CLAUDE_BIN` if needed. | Answer questions and inspect files with read, glob and grep tools. |
-| Gemini | Sign in to Antigravity CLI (`agy`) and set `GEMINI_BACKEND=agy`, or use `GEMINI_BACKEND=gemini` with an authenticated Gemini CLI. | Answer text questions and inspect code. The available sign-in methods depend on your Google account. |
-| Claude or Gemini through OpenCode | Set `CLAUDE_OPENCODE_MODEL` or `GEMINI_OPENCODE_MODEL` to a configured OpenCode model ID. | Use the same inspection permissions and provider billing as OpenCode. |
+## Help and settings
 
-For an OpenCode model that needs no key, check `opencode models` for a free option. Availability changes. Check the provider’s data policy before sending private code.
+Start with `/menu`. Most people can stay in Simple mode.
 
-Restart after changing host settings. Set `OPENCODE_BIN` if the executable is outside PATH. Use `/provider` to switch agents. Each agent keeps a separate thread. The Railway image includes Codex, OpenCode, Claude Code and Antigravity.
+- `/new` starts a conversation; `/sessions` returns to one.
+- `/accounts` manages logins; `/usage` shows remaining capacity.
+- `/project` chooses a project; `/diff` shows code changes.
+- `/stopall` stops all work in private chat.
+- `/health` checks the connection; `/help` lists commands.
 
-**Simple mode** starts with one agent. Open `/mode` and choose **Advanced** to manage the queue or enable `/workflow reviewed`. The other provider receives the request, answer and available source excerpts for an independent review. A review can include earlier edits in the same files. It covers up to ten reported files and 18,000 characters. When no source is available, the bot labels the review as answer only. Both calls may count against your usage.
+<details>
+<summary>Usage alerts and automatic account switching</summary>
 
-### Work on more than one project
+Alerts arrive at **80%, 60%, 40% and 20% remaining** in the 5-hour window, and **50% and 10% remaining** weekly. The bot checks after tasks and every five minutes. Each milestone is reported once per account and usage window. If several milestones pass between checks, only the most urgent is posted. There are no reset messages. Use `/alerts` to turn alerts on or off.
 
-Set `WORKSPACE` to a parent directory and `PROJECTS='{"shop":"shop","api":"services/api"}'` in the host settings. Restart, send `/project` and choose a folder. Selecting it again resumes the latest available project chat. Use `/new` for another conversation or `/topic shop` inside a connected Telegram forum topic.
+Account selection defaults to manual. Experimental `/routing auto` switches an ordinary private Codex task to another connected account when the selected account is exhausted and another has confirmed capacity. You get a “Switched to [name] account” notice. Threads stay separate; a short excerpt of the previous turn carries over.
 
-In Advanced mode, open `/team` to choose a classifier, developer and reviewers for the project. Review the proposed plan before approving edits. Each reviewer receives the task and supporting material. Parallel reviews can incur charges from several providers.
+Failed tasks are not replayed automatically. Approved plans, checks, compaction, desktop imports and group tasks keep the selected account. Use `/routing manual` to turn automatic switching off.
 
-For example, set `PROJECT_CHECKS='{"shop":"test"}'` for a trusted npm test script. In a private chat, open `/worktree shop`, then `/checks`. Check the command and changes before confirming. Checks run project code and require full access. **Review & fix** permits one repair attempt followed by verification. Inspect the result with `/diff`.
+</details>
 
-Use `/release` for a preview from committed worktree changes. To enable draft pull requests, install and authenticate GitHub CLI on the host and configure `GITHUB_DRAFTS='{"shop":{"repo":"owner/shop","base":"main"}}'`. Push your branch separately. The bot checks the remote branches before creating a draft and asks for confirmation. You handle merging and publication.
+<details>
+<summary>Other assistants, files and images</summary>
 
-## Telegram commands
+Codex supports editing and attachments. OpenCode, Claude Code and Gemini currently support questions and code inspection. Each assistant keeps its own conversation history. Use `/provider` to switch.
 
-| Task | Commands |
-| --- | --- |
-| Open the controls | `/menu` · `/help` · `/mode` · `/access` |
-| Start or resume a conversation | `/new Tests` · `/sessions` · `/use 2` · `/search words` |
-| Organize conversations | `/rename Tests` · `/archive` · `/archived` · `/restore 2` |
-| Choose an agent and model | `/provider` · `/model` · `/effort` · `/compact` |
-| Request a review or return to one agent | `/workflow reviewed` · `/workflow solo` |
-| Check the host and Codex limits | `/status` · `/health` · `/usage` · `/alerts` |
-| Manage Codex accounts in private | `/accounts` · `/addaccount work browser` · `/account work` · `/logout work` |
-| Choose a workspace | `/project` · `/worktree` · `/changes` · `/diff` |
-| Configure a project in private | `/team` · `/budget` · `/checks` · `/release` |
-| Manage pending work | `/queue` · `/stop` · `/queue clear` · `/queue resume` |
-| Send a file from the outbox in private | `/download report.pdf` |
-| Use a group | `/connect` · `/ask question` · `/disconnect` |
+For OpenCode, install and sign in on the host, then set `OPENCODE_MODEL` to a provider/model from `opencode models`. For Claude Code, install its CLI and sign in. For Gemini, sign in to Antigravity CLI and set `GEMINI_BACKEND=agy`, or use `GEMINI_BACKEND=gemini` with Gemini CLI. The Railway image includes these tools, but you still need to authenticate them. Restart after changing host settings.
 
-**Accounts.** Your first Codex login is called `main`. Use `/addaccount work device` on a remote server. Each login has a separate Codex home. To display friendly names, set `CODEX_ACCOUNT_LABELS='{"main":"Primary","work":"Work team"}'` on the host. Keys identify login directories. Labels appear in private controls. The account picker shows the lower remaining percentage across usage windows. Tap an account to check its reset times in UTC before switching. A short excerpt of the last turn can follow you across agents or logins.
+Attach images, text files, PDFs, DOCX or XLSX files up to 12 MiB. Document reading depends on the tools installed on the host. Voice transcription requires optional local Whisper setup.
 
-**Alerts.** The bot posts a new quiet private alert at 80%, 60%, 40% and 20% remaining in the 5-hour window, and at 50% and 10% remaining weekly. Alerts are deduplicated per account and window across restarts. When several milestones pass between checks, only the most urgent is posted. There are no reset notices. Use `/alerts` to turn alerts on or off. Checks run after tasks and every five minutes. Account switching defaults to manual; `/routing auto` enables experimental quota-based switching. Retries remain manual.
+Ask Codex for a screenshot or image in a private chat with write access and the necessary tools. The bot can return up to four PNG, JPEG or WebP files, each up to 12 MiB. PNG and JPEG previews have a **Download original** button. Image generation depends on the assistant's available tools. Group chats do not receive automatic exports.
 
-**Files.** Attach an image, text file, PDF, DOCX or XLSX file up to 12 MiB. Document support depends on the tools installed on your host. For voice transcription, install `faster-whisper` and set `WHISPER_PYTHON` to that environment's Python executable.
+For other exports, ask the assistant to save a file in the outbox, then use `/download filename`.
 
-## How it works
+</details>
 
-`index.js` polls Telegram over HTTPS. `bridge.js` checks the sender and routes the request to a session. SQLite stores the queue and history. `providers.js` starts the selected CLI and, when requested, a separate reviewer. `telegram.js` updates the progress message and delivers the answer.
+<details>
+<summary>Multiple projects, reviews and GitHub</summary>
 
-The queue holds up to 20 jobs. Independent accounts and workspaces can run concurrently; shared accounts and overlapping workspaces stay serial. After a restart, interrupted jobs are discarded and waiting work is paused. Inspect the working directory before using `/queue resume` in private. Stopping a task clears its waiting requests and leaves completed edits in place.
+Set `WORKSPACE` to your projects' parent folder and add `PROJECTS='{"shop":"shop","api":"services/api"}'` to the host settings. Restart and use `/project`. Choosing a project again resumes its chat. `/new` starts another conversation in that project.
 
-### Storage and upgrades
+Independent accounts and project folders can run at the same time. Shared accounts and overlapping folders wait their turn. Use `/worktree` for a separate Git working copy when you need isolated changes. The queue holds up to 20 jobs. After a restart, inspect interrupted work before using `/queue resume` for waiting tasks.
 
-Local installations keep the database, settings and credentials under `~/.code-from-telegram/`. Railway uses `/data/bridge`. Protect these unencrypted files. Stop the service and back up the directory before upgrading. The installers keep a separate copy of the application under `app/` and leave existing installations untouched.
+Advanced mode adds `/team` for project roles and reviewers. A second assistant can review changes, with additional provider usage. Plans require approval before edits begin.
 
-To import one desktop conversation, run `node snapshot.js` from the checkout in that Codex session. Review `~/.code-from-telegram/desktop.json` before using `/desktop`. The snapshot includes up to 20 recent text messages. Later changes stay separate.
+Set `PROJECT_CHECKS='{"shop":"test"}'` for a trusted npm test script. Open `/checks` in a private worktree chat and confirm the command. Checks run project code and require full access. **Review & fix** allows one repair attempt followed by verification.
+
+`/release` previews committed worktree changes. Draft pull requests require GitHub CLI authentication and a setting such as `GITHUB_DRAFTS='{"shop":{"repo":"owner/shop","base":"main"}}'`. Push the branch separately. The bot asks before creating a draft for an eligible private repository. You handle merging and publication.
+
+To connect a group, add the bot and send `/connect@YourBotUsername`. Only the owner can issue commands. Group members can read replies. Forum topics keep separate conversations.
+
+</details>
+
+<details>
+<summary>Permissions, backups and troubleshooting</summary>
+
+Only your configured Telegram user can issue commands or use buttons. Project prompts and selected context go to your chosen AI provider. Keep secrets outside the workspace and check your provider's data policy.
+
+`/access` can restrict a conversation. **Ask me** approves a whole task, not every individual command. `ACCESS=confirm-full` starts new chats read-only and lets you explicitly grant full host access in private. `ACCESS=danger-full-access` gives that access by default, including access to credentials and other projects. Use it only when that is what you intend.
+
+Local data lives in `~/.code-from-telegram/`; Railway data lives in `/data/bridge`. These files include credentials and conversations. Stop the service and back up the directory before upgrading.
+
+On Linux, inspect the service with `systemctl --user status code-from-telegram` and its logs with `journalctl --user -u code-from-telegram -f`. `loginctl enable-linger` allows startup before login. Windows supports `.\setup.ps1 -Check`; Linux supports `bash setup.sh --check`.
+
+Some Linux containers block Codex's sandbox namespaces. For read-only tasks, `CFT_READONLY_LANDLOCK=1` selects the pinned Codex version's legacy backend. Test it with a disposable file. Workspace editing needs a host that supports the sandbox, or an explicit full-access setup.
+
+For a Railway migration, use `node deploy-railway.js --standby` to prepare a worker without starting Telegram polling. `CFT_GITHUB_REPOS='{"app":"owner/repo"}'` checks out missing projects; existing copies keep local changes. Private checkout can use a read-only, repository-scoped `CFT_GITHUB_TOKEN`. Sign in to assistants on the new host, stop the old poller, then enable the new one with `CFT_STANDBY=0`.
+
+For Codex sign-in issues, see the [authentication guide](https://developers.openai.com/codex/auth/). To import a desktop conversation, run `node snapshot.js` from that Codex session, review the saved `desktop.json`, then use `/desktop`.
+
+</details>
 
 ## Contributing
 
-Built and maintained by [@abhatia1435](https://github.com/abhatia1435). [Browse the commit history](https://github.com/abhatia1435/code-from-telegram/commits/main/) or [report a bug](https://github.com/abhatia1435/code-from-telegram/issues/new).
+Found a bug or a confusing step? [Open an issue](https://github.com/abhatia1435/code-from-telegram/issues/new) with what you tried and what happened. Remove private code, tokens and account details.
 
-Run `npm ci` and `npm test` with Node.js 24.2 or newer. Tests use temporary storage and run without a Telegram token or a ChatGPT login. For fixes, include a regression test and describe the behavior you verified. Remove tokens, login codes and private chat details from reports and screenshots.
+For code changes, use Node.js 24.2 or newer, run `npm ci` and `npm test`, and include a regression test where useful. Tests do not require a Telegram token or assistant login.
 
-## License
-
-[MIT](LICENSE)
-
-## Task control and remaining limits
-
-Every task result includes elapsed time and reported tokens. Account names and quota readings are omitted from the footer. Use `/usage` or `/accounts` for current limits.
-
-Independent accounts and project folders can run concurrently. Shared accounts and overlapping folders stay serial. Stop interrupts the worker process tree and clears that conversation's waiting requests; use `/stopall` in private to stop all work. Sign-out interrupts the selected account's work without blocking other accounts. Inspect partial edits before retrying.
-
-Plain messages during a running task steer it by interrupting and restarting with the original request and correction. Use `/ask next task` to queue a separate request.
-
-**Experimental account routing.** Account selection defaults to manual. In private, use `/routing auto` or Accounts → Routing to enable quota-based switching for ordinary private Codex tasks. When the selected account is exhausted, the next connected account with confirmed capacity handles the task. A separate “Switched to [name] account” message announces account changes in private, without repeating it on subsequent tasks using the same account. Threads stay separate, with the last turn handed over. Unknown limits keep the selected account; if no account has confirmed capacity, the task does not start. Failed tasks are never replayed automatically. Approved plans, checks, compaction, desktop imports and group tasks keep the selected account. Use `/routing manual` to disable it.
-
-**Images.** Ask Codex for an image or screenshot in a private chat with write access and the required generation tools. The bot can deliver up to four PNG, JPEG or WebP images per turn, each up to 12 MiB. PNG/JPEG previews include a Download original button; WebP and rejected previews are sent as documents. Generation depends on the agent's available tools. Group chats do not receive automatic exports.
+Built by [@abhatia1435](https://github.com/abhatia1435). [MIT license](LICENSE).
