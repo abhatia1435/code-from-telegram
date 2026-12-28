@@ -135,7 +135,7 @@ Alerts arrive at **80%, 60%, 40% and 20% remaining** in the 5-hour window, and *
 
 Account selection defaults to manual. Experimental `/routing auto` switches an ordinary private Codex task to another connected account when the selected account is exhausted and another has confirmed capacity. You get a “Switched to [name] account” notice. Threads stay separate; a short excerpt of the previous turn carries over.
 
-Failed tasks are not replayed automatically. Approved plans, checks, compaction, desktop imports and group tasks keep the selected account. Use `/routing manual` to turn automatic switching off.
+If Codex rejects a request for exhausted quota before work starts, the bot tries another account once per login. It skips the rejected login for five minutes even if the quota report is stale. If work already started, it explains the interruption without replaying edits; the next request checks another account. Approved plans, checks, compaction, desktop imports and group tasks keep the selected account. Use `/routing manual` to turn automatic switching off.
 
 </details>
 

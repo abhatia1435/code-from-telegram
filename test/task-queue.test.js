@@ -317,3 +317,82 @@ test('a paused request survives restart without running until explicitly resumed
   assert.equal(restored.jobs.length, 0)
   f.store.close()
 })
+
+test('quota rejection before work switches once, keeps account threads and delivers one result', async () => {
+  const { CapacityError } = await import('../src/app/errors.js')
+  const turns = [], rejected = [], lookups = []
+  const f = fixture({
+    svc: {
+      autoRouting: () => true, available: () => true, home: () => '/test',
+      markExhausted: account => rejected.push(account),
+      chooseAccount: async (account, options = {}) => {
+        lookups.push(options.exclude || [])
+        return options.exclude?.length ? 'slot1' : 'slot0'
+      },
+    },
+    run: async turn => {
+      turns.push(turn)
+      if (turn.account === 'slot0') throw new CapacityError(true)
+      return 'finished on replacement'
+    },
+  })
+  const state = f.store.read(f.room)
+  state.list[0].threads = { 'codex:slot0': 'old-thread', 'codex:slot1': 'replacement-thread' }
+  f.store.write(f.room, state)
+  f.add()
+  await f.queue.pump()
+  assert.deepEqual(turns.map(t => [t.account, t.id]), [['slot0', 'old-thread'], ['slot1', 'replacement-thread']])
+  assert.deepEqual(rejected, ['slot0'])
+  assert.deepEqual(lookups, [[], ['slot0']])
+  assert.deepEqual(f.sent, ['Switched to slot1 account.', 'finished on replacement'])
+  assert.equal(f.queue.jobs.length, 0)
+  f.queue.close(); f.store.close()
+})
+
+test('exhaustion after work starts is explained without replaying edits', async () => {
+  const { CapacityError } = await import('../src/app/errors.js')
+  let runs = 0, marked
+  const f = fixture({
+    svc: { autoRouting: () => true, available: () => true, home: () => '/test',
+      chooseAccount: async () => 'slot0', markExhausted: account => { marked = account } },
+    run: async () => { runs++; throw new CapacityError(false) },
+  })
+  f.add(); await f.queue.pump()
+  assert.equal(runs, 1)
+  assert.equal(marked, 'slot0')
+  assert.match(f.sent.at(-1), /Changes may be partial.*another account on your next request/s)
+  f.queue.close(); f.store.close()
+})
+
+test('rejected fallbacks are bounded and manual routing never retries', async () => {
+  const { CapacityError } = await import('../src/app/errors.js')
+  for (const automatic of [true, false]) {
+    let runs = 0
+    const f = fixture({
+      svc: { autoRouting: () => automatic, available: () => true, home: () => '/test',
+        chooseAccount: async () => 'slot0' },
+      run: async () => { runs++; throw new CapacityError(true) },
+    })
+    f.add(); await f.queue.pump()
+    assert.equal(runs, 1)
+    assert.match(f.sent.at(-1), /No work started/)
+    f.queue.close(); f.store.close()
+  }
+})
+
+test('Stop during a quota fallback prevents the replacement from running', async () => {
+  const { CapacityError } = await import('../src/app/errors.js')
+  let release, runs = 0
+  const f = fixture({
+    svc: { autoRouting: () => true, available: () => true, home: () => '/test',
+      chooseAccount: async (_, opts) => opts ? new Promise(resolve => { release = resolve }) : 'slot0' },
+    run: async () => { runs++; throw new CapacityError(true) },
+  })
+  f.add(); const done = f.queue.pump(); await tick()
+  assert.equal(typeof release, 'function')
+  f.queue.stop(f.room, 1)
+  release('slot1'); await done
+  assert.equal(runs, 1)
+  assert.match(f.sent.at(-1), /Stopped/)
+  f.queue.close(); f.store.close()
+})

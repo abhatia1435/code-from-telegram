@@ -2,6 +2,7 @@ import { terminate } from './process-control.js'
 import { launch } from './codex.js'
 import { createInterface } from 'node:readline'
 import { providerOutput } from './provider-output.js'
+import { CapacityError } from '../app/errors.js'
 export async function runAgent(
   {
     workspace,
@@ -57,9 +58,17 @@ export async function runAgent(
   const output = providerOutput(onEvent, { id })
   let started = false,
     completed = false
+  let quotaRejected = false, workStarted = false
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       const event = JSON.parse(line)
+      if (event.type.startsWith('item.')) workStarted = true
+      // Only provider error events qualify. Never infer quota from assistant/tool text.
+      if (event.type === 'error' || event.type === 'turn.failed') {
+        const message = event.message || event.error?.message || ''
+        if (/\b(?:you(?:'ve| have) hit your usage limit|usage limit (?:has been )?(?:reached|exceeded)|usage_limit_reached|insufficient_quota)\b/i.test(message))
+          quotaRejected = true
+      }
       if (event.type === 'thread.started' && event.thread_id) {
         output.thread(event.thread_id)
         started = true
@@ -79,7 +88,9 @@ export async function runAgent(
       }
     }
     signal.throwIfAborted()
-    if ((await done) !== 0 || !started || !completed) throw Error('Incomplete turn')
+    const code = await done
+    if (!completed && quotaRejected) throw new CapacityError(!workStarted)
+    if (code !== 0 || !started || !completed) throw Error('Incomplete turn')
     return output.result()
   } finally {
     signal.removeEventListener('abort', cancel)

@@ -75,11 +75,17 @@ export function accounts(options, create = services) {
     return slot
   }
   const autoRouting = () => store.read('account-routing').mode === 'auto'
-  async function chooseAccount(preferred = 'main') {
+  function markExhausted(name) {
+    const profile = slots.get(name)?.profile()
+    if (profile) store.write('quota-rejection/' + name, { profile, until: Date.now() + 300000 })
+  }
+  async function chooseAccount(preferred = 'main', { exclude = [] } = {}) {
     if (!autoRouting()) return preferred
     async function remaining(name) {
       const slot = slots.get(name)
       if (!slot?.profile() || slot.busy()) return null
+      const rejected = store.read('quota-rejection/' + name)
+      if (exclude.includes(name) || (rejected.profile === slot.profile() && rejected.until > Date.now())) return 0
       let timer
       try {
         const rows = await Promise.race([
@@ -174,7 +180,7 @@ export function accounts(options, create = services) {
       if (['auto', 'manual'].includes(arg)) store.write('account-routing', { mode: arg })
       return reply(
         '**Account routing · ' + (autoRouting() ? 'automatic (experimental)' : 'manual') + '**\n\n' +
-        'Automatic mode checks ordinary private Codex tasks before starting. An exhausted login switches to the next connected login with known capacity. Threads stay separate; failed tasks are not replayed. Approved plans and checks keep their selected login.',
+        'Automatic mode checks ordinary private Codex tasks before starting. An exhausted login switches to the next connected login with known capacity. Threads stay separate. A quota rejection before work starts can switch accounts and retry. Work that already started is never replayed automatically. Approved plans and checks keep their selected login.',
         [[btn('Automatic', '/routing auto'), btn('Manual', '/routing manual')], back],
       )
     }
@@ -265,6 +271,7 @@ export function accounts(options, create = services) {
     select,
     autoRouting,
     chooseAccount,
+    markExhausted,
     accountLabel,
     add,
     dashboard,

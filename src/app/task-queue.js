@@ -6,7 +6,7 @@ import { identify, route, effective, nativeProvider } from '../storage/sessions.
 import { btn, splitChoices } from '../telegram/ui.js'
 import { assigned, settings } from '../projects/team.js'
 import { showPlan } from './planning.js'
-import { InputError } from './errors.js'
+import { InputError, CapacityError } from './errors.js'
 const nonce = () => randomBytes(8).toString('hex')
 
 // Count reported tokens across every room on the same project, regardless of provider.
@@ -134,6 +134,8 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       svc.available(target.account)
     )
   }
+  const canRoute = (job, session, target) => job.direct && !job.check && !job.approved && !job.compact &&
+    !session.snapshot && target.provider === 'codex' && (job.flow || target.workflow) === 'solo'
   function pump() {
     void deliveries.flush()
     if (paused) return
@@ -161,9 +163,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
           if ([...active.keys()].some(other => conflicts(job, other))) continue
           const session = store.read(job.room).list[job.n - 1]
           const target = route(job.team ? assigned(session, job.team) : session, svc)
-          if (job.direct && !job.check && !job.approved && !job.compact &&
-              !session.snapshot && target.provider === 'codex' &&
-              (job.flow || target.workflow) === 'solo') {
+          if (canRoute(job, session, target)) {
             const account = await svc.chooseAccount(target.account)
             // Stop/sign-out can remove a request while its quota lookup is pending.
             if (!jobs.includes(job) || paused || !ready(job)) continue
@@ -281,138 +281,162 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       }
       try {
         identify(session)
-        const selected = executionSession(job, session)
-        const target = route(job.team ? assigned(selected, job.team) : selected, svc)
-        const login = svc?.select?.(target.account) || svc
-        const transfer =
-          session.lastKey && session.lastKey !== target.key ? session.handoff : undefined
-        if (job.approved) {
-          const project = session.project || 'default'
-          if (
-            settings(store, job.profile, project).revision !== job.team.revision ||
-            session.workspace !== session.plan.workspace ||
-            JSON.stringify(job.notes) !==
-              JSON.stringify(store.read('notes/' + room + '/' + project).notes || [])
-          )
-            throw new InputError(
-              'The plan settings changed while waiting. Open /proposal and revise before running.',
+        const attempted = new Set()
+        while (true) {
+          signal.throwIfAborted()
+          const selected = executionSession(job, session)
+          const target = route(job.team ? assigned(selected, job.team) : selected, svc)
+          const login = svc?.select?.(target.account) || svc
+          const transfer =
+            session.lastKey && session.lastKey !== target.key ? session.handoff : undefined
+          if (job.approved) {
+            const project = session.project || 'default'
+            if (
+              settings(store, job.profile, project).revision !== job.team.revision ||
+              session.workspace !== session.plan.workspace ||
+              JSON.stringify(job.notes) !==
+                JSON.stringify(store.read('notes/' + room + '/' + project).notes || [])
             )
-          if (job.approved.expires <= Date.now())
-            throw new InputError(
-              'Approval expired before execution. Revise the plan with /proposal.',
-            )
-          delete session.plan
-          saveWorking()
-        }
-        if (job.direct && target.provider === 'codex') {
-          const previousAccount = session.lastAccountUsed || session.account || 'main'
-          if (previousAccount !== target.account) {
-            void Promise.resolve().then(() => send(message,
-              'Switched to ' + (svc?.accountLabel?.(target.account) || target.account) + ' account.',
-            )).catch(() => {})
+              throw new InputError(
+                'The plan settings changed while waiting. Open /proposal and revise before running.',
+              )
+            if (job.approved.expires <= Date.now())
+              throw new InputError(
+                'Approval expired before execution. Revise the plan with /proposal.',
+              )
+            delete session.plan
+            saveWorking()
           }
-          session.lastAccountUsed = target.account
-          saveWorking()
-        }
-        const developer = job.team?.roles.developer
-        const result = await abortable(
-          run({
-            ...job,
-            signal,
-            ...target,
-            workflow: job.flow || target.workflow,
-            workspace: session.workspace,
-            model: developer?.model || target.selectedModel,
-            codexModel: effective(selected, svc).model,
-            openModel: svc?.openModel,
-            effort:
-              !developer && target.provider === 'codex'
-                ? effective(selected, svc).effort
-                : undefined,
-            home: login?.home(),
-            progress: (...args) => { if (!signal.aborted) display?.update?.(...args) },
-            usage,
-            context: {
-              ...job.context,
-              ...(job.notes?.length ? { projectNotes: job.notes } : {}),
-              ...(job.preparing && session.handoff ? { lastTurn: session.handoff } : {}),
-              desktop: session.snapshot,
-              ...(transfer ? { previousTurn: transfer } : {}),
-            },
-            save(id) {
-              if (signal.aborted) return
-              session.threads[target.key] = id
-              if (target.key === 'codex:main') session.id = id
-              saveWorking()
-            },
-          }),
-          signal,
-        )
-        if (!signal.aborted && result?.readOnly) {
-          const { request, files, context, ownVoice, team, notes } = job
-          delete session.findings
-          if (result.proposal) {
-            const reviewer = team.roles.reviewer || {
-              provider: target.provider === 'codex' ? 'opencode' : 'codex',
-              model: target.provider === 'codex' ? svc.openModel : effective(session, svc).model,
+          if (job.direct && target.provider === 'codex') {
+            const previousAccount = session.lastAccountUsed || session.account || 'main'
+            if (previousAccount !== target.account) {
+              void Promise.resolve().then(() => send(message,
+                'Switched to ' + (svc?.accountLabel?.(target.account) || target.account) + ' account.',
+              )).catch(() => {})
             }
-            const devModel = developer?.model || target.selectedModel
-            session.plan = {
-              ...result.proposal,
-              project: session.project || 'default',
-              token: nonce(),
-              expires: Date.now() + 1800000,
-              next:
-                target.provider +
-                ' / ' +
-                devModel +
-                (team.review
-                  ? ' • Review by ' +
-                    [reviewer, team.roles.reviewer2]
-                      .filter(Boolean)
-                      .map((r) => r.provider + ' / ' + r.model)
-                      .join(' + ')
-                  : ''),
-              feedback: job.feedback,
-              source: { request, files, context, ownVoice, team, notes },
-              key: target.key,
-              uid: session.uid,
-              workspace: session.workspace,
+            session.lastAccountUsed = target.account
+            saveWorking()
+          }
+          const developer = job.team?.roles.developer
+          attempted.add(target.account)
+          let result
+          try {
+            result = await abortable(
+              run({
+                ...job,
+                signal,
+                ...target,
+                workflow: job.flow || target.workflow,
+                workspace: session.workspace,
+                model: developer?.model || target.selectedModel,
+                codexModel: effective(selected, svc).model,
+                openModel: svc?.openModel,
+                effort:
+                  !developer && target.provider === 'codex'
+                    ? effective(selected, svc).effort
+                    : undefined,
+                home: login?.home(),
+                progress: (...args) => { if (!signal.aborted) display?.update?.(...args) },
+                usage,
+                context: {
+                  ...job.context,
+                  ...(job.notes?.length ? { projectNotes: job.notes } : {}),
+                  ...(job.preparing && session.handoff ? { lastTurn: session.handoff } : {}),
+                  desktop: session.snapshot,
+                  ...(transfer ? { previousTurn: transfer } : {}),
+                },
+                save(id) {
+                  if (signal.aborted) return
+                  session.threads[target.key] = id
+                  if (target.key === 'codex:main') session.id = id
+                  saveWorking()
+                },
+              }),
+              signal,
+            )
+          } catch (error) {
+            signal.throwIfAborted()
+            if (!(error instanceof CapacityError) || target.provider !== 'codex') throw error
+            svc?.markExhausted?.(target.account)
+            if (!svc?.autoRouting?.() || !canRoute(job, session, target)) throw error
+            if (!error.safeToRetry) {
+              throw new InputError(error.message + ' Automatic routing will check another account on your next request.')
             }
-            ;[answer, buttons] = showPlan(session.plan)
-          } else {
-            answer = result.text
-            if (result.findings) {
-              const token = nonce()
-              session.findings = {
-                token,
-                expires: Date.now() + 1800000,
-                findings: result.findings,
-                source: { request, files, context, ownVoice, team, notes },
+            const account = await abortable(svc.chooseAccount(target.account, { exclude: [...attempted] }), signal)
+            signal.throwIfAborted()
+            if (!account || attempted.has(account) || (svc.available && !svc.available(account)))
+              throw new InputError('No connected Codex account has confirmed capacity for this request. No work started. Check /accounts or try after a reset.')
+            job.autoAccount = account
+            persist()
+            continue
+          }
+          if (!signal.aborted && result?.readOnly) {
+            const { request, files, context, ownVoice, team, notes } = job
+            delete session.findings
+            if (result.proposal) {
+              const reviewer = team.roles.reviewer || {
+                provider: target.provider === 'codex' ? 'opencode' : 'codex',
+                model: target.provider === 'codex' ? svc.openModel : effective(session, svc).model,
               }
-              buttons = [[btn('Draft a plan', '/draft ' + token)]]
+              const devModel = developer?.model || target.selectedModel
+              session.plan = {
+                ...result.proposal,
+                project: session.project || 'default',
+                token: nonce(),
+                expires: Date.now() + 1800000,
+                next:
+                  target.provider +
+                  ' / ' +
+                  devModel +
+                  (team.review
+                    ? ' • Review by ' +
+                      [reviewer, team.roles.reviewer2]
+                        .filter(Boolean)
+                        .map((r) => r.provider + ' / ' + r.model)
+                        .join(' + ')
+                    : ''),
+                feedback: job.feedback,
+                source: { request, files, context, ownVoice, team, notes },
+                key: target.key,
+                uid: session.uid,
+                workspace: session.workspace,
+              }
+              ;[answer, buttons] = showPlan(session.plan)
+            } else {
+              answer = result.text
+              if (result.findings) {
+                const token = nonce()
+                session.findings = {
+                  token,
+                  expires: Date.now() + 1800000,
+                  findings: result.findings,
+                  source: { request, files, context, ownVoice, team, notes },
+                }
+                buttons = [[btn('Draft a plan', '/draft ' + token)]]
+              }
             }
+            saveWorking()
+            store.log(room, n, job.request + '\n' + answer)
+          } else if (!signal.aborted) {
+            delete session.findings
+            answer = result
+            const parsed = splitChoices(answer)
+            answer = parsed.text
+            delete session.choice
+            if (parsed.options) {
+              const token = nonce()
+              session.choice = { token, options: parsed.options, expires: Date.now() + 1800000 }
+              buttons = parsed.options.map((label, i) => [btn(label, '/pick ' + token + '.' + i)])
+            }
+            if (!job.compact) {
+              session.lastKey = target.key
+              session.handoff = { request: job.request.slice(0, 2000), answer: answer.slice(0, 4000) }
+            }
+            delete session.snapshot
+            saveWorking()
+            store.log(room, n, job.request + '\n' + answer)
           }
-          saveWorking()
-          store.log(room, n, job.request + '\n' + answer)
-        } else if (!signal.aborted) {
-          delete session.findings
-          answer = result
-          const parsed = splitChoices(answer)
-          answer = parsed.text
-          delete session.choice
-          if (parsed.options) {
-            const token = nonce()
-            session.choice = { token, options: parsed.options, expires: Date.now() + 1800000 }
-            buttons = parsed.options.map((label, i) => [btn(label, '/pick ' + token + '.' + i)])
-          }
-          if (!job.compact) {
-            session.lastKey = target.key
-            session.handoff = { request: job.request.slice(0, 2000), answer: answer.slice(0, 4000) }
-          }
-          delete session.snapshot
-          saveWorking()
-          store.log(room, n, job.request + '\n' + answer)
+          break
         }
       } catch (error) {
         outcome = signal.aborted ? 'Stopped' : 'Failed'

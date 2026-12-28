@@ -120,7 +120,13 @@ export function telegram(api) {
           card = id
           onCard?.(id)
           // Reconcile a response that completed after terminal feedback.
-          if (finished) void send(m, '**This turn has ended**\nOpen /menu for the current status.', undefined, id).catch(() => {})
+          if (finished) {
+            const sameCard = terminal?.editId === id
+            void send(m,
+              sameCard ? terminal.answer : '**This turn has ended**\nOpen /menu for the current status.',
+              sameCard ? terminal.keys : undefined, id, sameCard ? terminal.footer : '',
+            ).catch(() => {})
+          }
         },
       )
       return id
@@ -142,6 +148,7 @@ export function telegram(api) {
       refresh.abort()
       const elapsed = Date.now() - start
       terminal = {
+        editId: card,
         answer: (trail.length ? activity().trimStart() + '\n\n' : '') + answer,
         keys,
         footer: check && tokens === null ? Math.ceil(elapsed / 1000) + 's · Checks' : taskFooter(elapsed, tokens),

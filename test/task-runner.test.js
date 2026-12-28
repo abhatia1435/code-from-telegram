@@ -514,3 +514,24 @@ test('typing never overlaps requests and aborts outstanding activity when a task
   t.mock.timers.tick(45000)
   assert.equal(calls.length, 1)
 })
+
+test('Codex distinguishes quota rejection before work from exhaustion after work starts', async () => {
+  for (const workStarted of [false, true]) {
+    const events = [{ type: 'thread.started', thread_id: 'thread' }]
+    if (workStarted) events.push({ type: 'item.started', item: { type: 'command_execution' } })
+    events.push({ type: 'turn.failed', error: { message: "You've hit your usage limit. Try again later." } })
+    await assert.rejects(runAgent({ ...task(), prompt: 'test' }, processFixture(events)), error =>
+      error.name === 'Error' && error.constructor.name === 'CapacityError' && error.safeToRetry === !workStarted)
+  }
+})
+
+test('Codex does not treat generic rate limits or assistant text as account exhaustion', async () => {
+  for (const event of [
+    { type: 'error', message: '429: too many requests' },
+    { type: 'item.completed', item: { type: 'agent_message', text: "You've hit your usage limit." } },
+  ]) {
+    await assert.rejects(runAgent({ ...task(), prompt: 'test' }, processFixture([
+      { type: 'thread.started', thread_id: 'thread' }, event,
+    ])), error => error.constructor.name !== 'CapacityError')
+  }
+})

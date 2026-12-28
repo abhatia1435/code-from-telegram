@@ -212,3 +212,19 @@ test('default reasoning remains editable after selecting an account before creat
   await f.msg('/new task')
   assert.equal(f.store.read(room).list[0].effort,'high')
 })
+
+test('late progress completion restores the final answer rather than overwriting it', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let displayed, release
+  const view = telegram(async (method, payload) => {
+    if (method === 'editMessageText' && payload.text.includes('Working'))
+      return new Promise(resolve => { release = () => { displayed = payload; resolve({ message_id: 1 }) } })
+    displayed = payload
+    return { message_id: 1 }
+  }).progress(message, 1)
+  await tick(); t.mock.timers.tick(4000); await tick()
+  await view.finish('The completed result')
+  release(); await tick(); await tick()
+  assert.match(displayed.text, /The completed result/)
+  assert.deepEqual(displayed.reply_markup.inline_keyboard, [])
+})
