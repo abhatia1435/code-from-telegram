@@ -122,10 +122,17 @@ export function telegram(api) {
           // Reconcile a response that completed after terminal feedback.
           if (finished) {
             const sameCard = terminal?.editId === id
-            void send(m,
-              sameCard ? terminal.answer : '**This turn has ended**\nOpen /menu for the current status.',
-              sameCard ? terminal.keys : undefined, id, sameCard ? terminal.footer : '',
-            ).catch(() => {})
+            const pages = render(sameCard ? terminal.answer : '**This turn has ended**\nOpen /menu for the current status.')
+            // Repair only this known card. Re-sending a paginated answer would duplicate later pages.
+            void api('editMessageText', {
+              chat_id: m.chat.id,
+              message_id: id,
+              link_preview_options: { is_disabled: true },
+              ...pages[0],
+              text: pages[0].text + (sameCard && terminal.footer ? '\n\n' + terminal.footer : ''),
+              reply_markup: { inline_keyboard: sameCard && pages.length === 1
+                ? bindButtons(terminal.keys, m.sessionTag?.() || m.sessionTagValue) || [] : [] },
+            }, AbortSignal.timeout(4000)).catch(() => {})
           }
         },
       )

@@ -228,3 +228,25 @@ test('late progress completion restores the final answer rather than overwriting
   assert.match(displayed.text, /The completed result/)
   assert.deepEqual(displayed.reply_markup.inline_keyboard, [])
 })
+
+test('late progress repair never resends pages of a long final answer', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let release, posts = 0
+  const cards = new Map()
+  const view = telegram(async (method, payload) => {
+    if (method === 'editMessageText' && payload.text.includes('Working'))
+      return new Promise(resolve => { release = () => { cards.set(1, payload); resolve({ message_id: 1 }) } })
+    const id = method === 'sendMessage' ? ++posts : payload.message_id
+    cards.set(id, payload)
+    return { message_id: id }
+  }).progress(message, 1)
+  await tick(); t.mock.timers.tick(4000); await tick()
+  await view.finish('Completed result. '.repeat(500), [[{ text: 'Menu', callback_data: '/menu' }]])
+  const count = posts
+  assert.ok(count > 1)
+  release(); await tick(); await tick()
+  assert.equal(posts, count)
+  assert.match(cards.get(1).text, /Completed result/)
+  assert.deepEqual(cards.get(1).reply_markup.inline_keyboard, [])
+  assert.equal(cards.get(count).reply_markup.inline_keyboard[0][0].text, 'Menu')
+})
