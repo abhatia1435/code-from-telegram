@@ -191,3 +191,15 @@ test('a request added while paused is acknowledged and stays held until Resume',
   await f.msg(resume,{callback:true});await tick()
   assert.equal(f.runs.length,2)
 })
+
+test('clearing a paused request retires its saved Resume card',async t=>{
+  const edits=[]
+  const f=queueFixture(t,{send:async (...args)=>edits.push(args),progress:()=>({prepare:(answer,keys)=>({answer,keys,editId:42})})})
+  f.add();void f.queue.pump();f.queue.pause(room,1);await tick()
+  assert.ok(f.queue.jobs[0].pausedCard)
+  f.queue.clear(()=>true);await tick()
+  assert.equal(edits.at(-1)[3],42)
+  assert.match(edits.at(-1)[1],/Stopped/)
+  assert.equal(edits.at(-1)[2],undefined)
+  assert.equal(f.queue.jobs.length,0)
+})

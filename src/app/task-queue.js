@@ -480,8 +480,17 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     }
   }
   function clear(match) {
-    for (let i = jobs.length - 1; i >= 0; i--)
-      if (!active.has(jobs[i]) && match(jobs[i])) jobs.splice(i, 1)
+    for (let i = jobs.length - 1; i >= 0; i--) {
+      const job = jobs[i]
+      if (active.has(job) || !match(job)) continue
+      jobs.splice(i, 1)
+      if (job.resumeToken) deliveries.cancel(item => item.control === job.resumeToken)
+      if (job.pausedCard) {
+        const receipt = deliveries.add({ room: job.room, n: job.n, uid: job.uid, profile: job.profile,
+          direct: job.direct, ...job.pausedCard, answer: '**Stopped**\nThe paused request was cleared.' })
+        void deliveries.deliver(receipt)
+      }
+    }
     if (!jobs.length) paused = false
     persist()
   }
