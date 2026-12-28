@@ -37,6 +37,7 @@ export const commandList = Object.entries({
   groups: 'Manage allowed groups in private chat',
   topics: 'List linked topic projects in private chat',
   topic: 'Set the project for this forum topic',
+  link: 'Link this topic to a saved conversation',
   project: 'Choose a project for this topic or chat',
   worktree: 'New chat on a separate Git branch',
   changes: 'Summarize work since this worktree started',
@@ -86,7 +87,7 @@ export function morePanel({ state, direct, svc }) {
     [btn('Settings', '/settings'), btn('Access', '/access'), btn('Memory', '/memory')],
     ...(direct
       ? [[btn('Groups', '/groups'), btn('Topics', '/topics'), btn('Budget', '/budget')]]
-      : []),
+      : [[btn('Link saved conversation', '/link')]]),
     [btn('Health', '/health'), btn('Help', '/help')],
     back,
   ]

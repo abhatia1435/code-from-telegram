@@ -177,3 +177,17 @@ test('session name and settings survive both worker thread saves and completion'
   assert.equal(session.name,'New name');assert.equal(session.effort,'high')
   assert.equal(session.id,'thread-id');assert.equal(session.handoff.answer,'answer')
 })
+
+test('a request added while paused is acknowledged and stays held until Resume',async t=>{
+  const f=bridgeFixture(t)
+  await f.msg('/new task');void f.msg('original');await tick()
+  await f.msg('/pause');await tick()
+  await f.msg('/ask next task')
+  assert.match(f.sent.at(-1).text,/Saved.*paused/)
+  const resume=f.sent.at(-1).keys[0][0].callback_data
+  assert.match(resume,/^\/resume [a-f0-9]+$/)
+  assert.equal(f.runs.length,1)
+  assert.ok(f.store.read('jobs').queue.every(j=>j.held))
+  await f.msg(resume,{callback:true});await tick()
+  assert.equal(f.runs.length,2)
+})

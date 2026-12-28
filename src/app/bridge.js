@@ -1024,6 +1024,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       if (queue.jobs.length >= 20)
         return reply('Queue unavailable. Please resend later.')
       queue.enqueue({ ...job, permission, ...(queue.local(room, state.active).some(j => j.held) ? { held: true } : {}) })
+      if (queue.local(room, state.active).some(j => j.held)) {
+        const token = queue.pause(room, state.active)
+        return reply('Saved. This conversation is paused. Resume it when you are ready.',
+          [[btn('Resume', '/resume ' + token), btn('View queue', '/queue')]])
+      }
 
       const hadRunning = Boolean(queue.current)
       const execution = queue.pump()
