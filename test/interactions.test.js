@@ -203,3 +203,12 @@ test('clearing a paused request retires its saved Resume card',async t=>{
   assert.equal(edits.at(-1)[2],undefined)
   assert.equal(f.queue.jobs.length,0)
 })
+
+test('default reasoning remains editable after selecting an account before creating a session',async t=>{
+  const f=bridgeFixture(t)
+  await f.msg('/account main')
+  await f.msg('/effort high')
+  assert.equal(f.store.read(room).effort,'high')
+  await f.msg('/new task')
+  assert.equal(f.store.read(room).list[0].effort,'high')
+})

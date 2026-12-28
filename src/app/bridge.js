@@ -590,6 +590,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           return reply('Connect a Codex account in private chat.', [back])
         state.provider = arg === 'codex' || svc?.native?.[arg] ? arg : 'opencode'
         state.agent = alias || (nativeProvider(arg) && !svc?.native?.[arg] ? arg : undefined)
+        settingTickets.delete(room + '/' + state.active)
         store.write(room, state)
         return reply('New conversations here will use ' + arg + '.', [
           [btn('New chat', '/new')],
@@ -603,6 +604,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         state.account = arg
         delete state.model
         delete state.effort
+        settingTickets.delete(room + '/' + state.active)
         store.write(room, state)
         return reply('Switched to ' + (svc.accountLabel?.(arg) || arg) + ' account for new conversations here.', [
           [btn('New chat', '/new')],
@@ -858,11 +860,12 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
             const running = queue.running(room, n)
             if (queue.local(room, n).some(j => j.check || j.approved))
               return reply('Stop this approved workflow before changing its execution settings.', [back])
-            if (running) queue.pause(room, n)
             const latest = store.read(room)
             const target = latest.list[n - 1] || latest
             if (session && target.uid !== session.uid) return reply('This conversation changed. Open its settings again.')
-            if (JSON.stringify([target.provider, target.account, target.agent]) !== JSON.stringify([session?.provider, session?.account, session?.agent])) return reply('The agent or account changed. Open settings again.')
+            const expected = session || state
+            if (JSON.stringify([target.provider, target.account, target.agent]) !== JSON.stringify([expected.provider, expected.account, expected.agent])) return reply('The agent or account changed. Open settings again.')
+            if (running) queue.pause(room, n)
             mutate(target)
             store.write(room, latest)
             if (running) queue.resumeSession(room, n)
