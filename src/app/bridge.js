@@ -1,3 +1,4 @@
+import { topicSessions } from '../telegram/topics.js'
 import { permissions, bounded } from './permissions.js'
 import { projectChecks } from '../projects/checks.js'
 import { releaseMenu } from '../projects/release.js'
@@ -38,7 +39,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
   const release = releaseMenu(mode)
   const locks = new Set()
   const settingTickets = new Map()
-  const profile = () => (svc ? svc.namespace?.() || svc.profile() : 'test')
+  const profile = () => (svc ? svc.namespace?.() || svc.profile?.() : 'test')
   const queue = taskQueue({
     store,
     run,
@@ -48,7 +49,13 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     belongs: (job) =>
       job.profile === profile() && (job.direct || links.ids.has(job.message.chat.id)),
   })
+  const baseStore = store
+  let shuttingDown = false
   async function handle(m) {
+    if (shuttingDown) return
+    const topics = topicSessions(baseStore, profile(), owner)
+    const scopedRoom = topics.scope(m)
+    const store = scopedRoom.store
     const direct = m.chat.type === 'private'
     if (m.from?.id !== owner || m.sender_chat || m.from.is_bot || (direct && m.chat.id !== owner))
       return
@@ -89,12 +96,13 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     if (direct && ['groups', 'allowgroup', 'disconnect'].includes(cmd))
       return links.manage(cmd, arg, reply, queue)
+    if (!direct && cmd === 'link' && !links.ids.has(m.chat.id)) return reply('Send /connect in this group first, then /link in the project topic.')
     if (cmd === 'connect' && ['group', 'supergroup'].includes(m.chat.type))
       return links.connect(m.chat, reply)
     if (
       !direct &&
       (!links.ids.has(m.chat.id) ||
-        (!command && stripped === text && m.reply_to_message?.from?.id !== me.id))
+        (!command && stripped === text && m.reply_to_message?.from?.id !== me.id && !topics.target(m)))
     )
       return
     // Emergency controls precede authentication, onboarding and settings locks.
@@ -119,9 +127,9 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           'Stopped all tasks and cleared waiting requests. Check for partial changes.',
         )
       }
-      const emergencyRoom =
-        profile() + '/' + m.chat.id + '/' + (m.is_topic_message ? m.message_thread_id : 0)
+      const emergencyRoom = scopedRoom.room
       const selected = store.read(emergencyRoom).active
+      if (m.callback) m.editId = m.message_id
       if (cmd === 'pause') {
         const held = queue.pause(emergencyRoom, selected, arg)
         return reply(held ? 'Paused. Change reasoning or model, then tap Resume.' : 'Nothing resumable here. Approved workflows and checks can be stopped with /stop.',
@@ -130,6 +138,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       if (cmd === 'resume') {
         const resumed = queue.resumeSession(emergencyRoom, selected, arg)
         return reply(resumed ? 'Continuing the saved task with this conversation’s current settings.' : 'No paused task here. Use /queue to inspect waiting work.')
+      }
+      if (!arg) {
+        gate.cancel(store.read(emergencyRoom).list?.[selected - 1]?.uid)
+        checks.cancel()
+        release.cancel()
       }
       const stopped = queue.stop(emergencyRoom, selected, arg)
       if (!arg) queue.clear((j) => j.room === emergencyRoom && j.n === selected)
@@ -151,7 +164,11 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           (queue.paused ? ' (paused)' : ''),
         [[btn('Refresh', '/health')], back],
       )
-    if (direct && !['grant', 'access'].includes(cmd)) gate.cancel()
+    if (direct && !['grant', 'access'].includes(cmd)) {
+      const selected = store.read(scopedRoom.room)
+      const uid = selected.list?.[selected.active - 1]?.uid
+      if (uid) gate.cancel(uid)
+    }
     if (direct && cmd !== 'checks') checks.cancel()
     if (cmd === 'balance') cmd = 'accounts'
     if (cmd === 'tune') cmd = 'alerts'
@@ -257,12 +274,22 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
           : undefined,
       )
     }
-    const room = profile() + '/' + m.chat.id + '/' + (m.is_topic_message ? m.message_thread_id : 0)
+    const room = scopedRoom.room
     const state = store.read(room)
     const session = state.list[state.active - 1]
     m.sessionTag = () => state.list[state.active - 1]?.uid?.slice(0, 12) || 'none'
     if (m.callback && m.expectedSession !== undefined && m.expectedSession !== m.sessionTag())
       return reply('This button belongs to another chat. Open /menu for the current one.', [back])
+    if (cmd === 'link') {
+      if (direct || !m.is_topic_message) return reply('Use /link inside the project topic you want to connect.')
+      if (!arg) {
+        const sessions = baseStore.read(profile() + '/' + owner + '/0').list || []
+        return reply('Choose the saved conversation for this topic. Future replies here will use that conversation and its context.',
+          sessions.flatMap((s, i) => s && !s.archived ? [[btn(s.name, '/link ' + (i + 1))]] : []))
+      }
+      const linked = /^\d+$/.test(arg) && topics.bind(m, Number(arg))
+      return reply(linked ? 'Linked to ' + strong(linked.name) + '. Send a task here to continue that conversation.' : 'Conversation unavailable. Open /link again.')
+    }
     if (cmd === 'topics') {
       if (!direct) return reply('Open /topics in private chat.')
       const rows = [...links.ids].flatMap((id) =>
@@ -270,9 +297,10 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       )
       return reply(
         '**Topic projects**\n\n' +
+          Object.entries(topics.entries()).filter(([key]) => links.ids.has(Number(key.split('/').at(-2)))).map(([key, link]) => strong(link.name) + ' · topic ' + key.split('/').at(-1)).join('\n') + '\n' +
           (rows
             ?.map((t) => 'Topic ' + t.id + '   ' + strong(t.project) + '   (' + t.group + ')')
-            .join('\n') || 'Send /topic in a linked group topic to choose its project.'),
+            .join('\n') || 'Send /connect then /link in each project topic to attach a saved conversation.'),
         [back],
       )
     }
@@ -625,6 +653,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         return reply('Stop the approved workflow before changing its execution settings.', [back])
       const resumeAfterChange = pending.length > 0 && !pending.some(j => j.held)
       if (pending.length) queue.pause(room, state.active)
+      settingTickets.delete(room + '/' + state.active)
       delete session.choice
       store.write(room, state)
       queue.rebind(room, state.active, cmd === 'workflow' ? arg : undefined)
@@ -722,7 +751,6 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
         Date.now() > choice.expires ||
         pending.length ||
         locks.has(room) ||
-        queue.paused ||
         queue.jobs.length >= 20
       )
         return reply('This choice is no longer available. Check the current conversation.', [back])
@@ -730,6 +758,10 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       arg = 'I chose option ' + (Number(index) + 1) + ': ' + choice.options[index]
     }
     if (cmd === 'queue') {
+      if (arg === 'retry' && direct) {
+        await queue.retryDeliveries()
+        return reply(queue.deliveries.length ? 'Some replies are still waiting for Telegram. Try again later.' : 'All saved replies delivered.', [back])
+      }
       if (arg === 'clear') {
         queue.clear(
           (j) =>
@@ -747,6 +779,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       const visible = direct ? queue.jobs.filter((j) => j.profile === profile()) : pending
       return reply(
         '**Task queue**\n\n' +
+          (direct && queue.deliveries.length ? queue.deliveries.length + ' completed replies waiting for delivery.\n\n' : '') +
           (queue.paused
             ? 'Paused after restart. DM /queue resume to skip interrupted work and run waiting jobs.\n'
             : '') +
@@ -755,7 +788,9 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
               (j) =>
                 (j.started
                   ? 'Running   '
-                  : queue.blocked(j)
+                  : j.held || j.recovered
+                    ? 'Paused   '
+                    : queue.blocked(j)
                     ? 'Blocked · check account/settings   '
                     : 'Waiting   ') +
                 strong(store.read(j.room).list[j.n - 1]?.name || 'Conversation') +
@@ -764,6 +799,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
             )
             .join('\n\n') || 'The queue is empty.'),
         [
+          ...(direct && queue.deliveries.length ? [[btn('Retry replies', '/queue retry')]] : []),
           ...(visible.some((j) => !j.started)
             ? [[btn('Clear waiting', '/queue clear')]]
             : []),
@@ -820,12 +856,13 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
             if (settingTickets.get(settingKey) !== ticket) return reply('A newer settings change replaced this one.')
             const n = state.active
             const running = queue.running(room, n)
-            if (running && (running.check || running.approved))
+            if (queue.local(room, n).some(j => j.check || j.approved))
               return reply('Stop this approved workflow before changing its execution settings.', [back])
             if (running) queue.pause(room, n)
             const latest = store.read(room)
             const target = latest.list[n - 1] || latest
             if (session && target.uid !== session.uid) return reply('This conversation changed. Open its settings again.')
+            if (JSON.stringify([target.provider, target.account, target.agent]) !== JSON.stringify([session?.provider, session?.account, session?.agent])) return reply('The agent or account changed. Open settings again.')
             mutate(target)
             store.write(room, latest)
             if (running) queue.resumeSession(room, n)
@@ -850,6 +887,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       return reply('Resolve the pending plan in /proposal or open /new for another task.')
     if (pending.some((j) => j.preparing || j.approved))
       return reply('Wait for this plan or implementation to finish.')
+    if (pending.some(j => j.recovered)) return reply('This conversation has waiting work from before the restart. Open /queue to resume or clear it. Other conversations remain available.', [[btn('Queue', '/queue')]])
     const request = action ? plan.source.request : compact ? '/compact' : cmd ? arg : stripped
     const quoted = m.quote?.text ? undefined : m.reply_to_message
     const files = action
@@ -861,7 +899,6 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       return reply('Send text, code, CSV, PDF, DOCX, XLSX or images.')
     if (!action && !request && !files.length && !content(quoted) && !m.quote?.text)
       return reply(help)
-    if (queue.paused) return reply('Queue paused. DM /queue for recovery.')
     if (queue.jobs.length >= 20) return reply('Queue full. Try later.')
     if (!session) {
       state.active = state.list.push(createSession(state, svc, { name: title(request) || 'Media' }))
@@ -880,6 +917,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     }
     const selected = state.list[state.active - 1]
     identify(selected)
+    message.sessionTagValue = selected.uid.slice(0, 12)
     selected.workspace ||= svc?.workspace
     store.write(room, state)
     const activeTeam = team
@@ -980,12 +1018,12 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
             request
           job.context = { ...previous.context, ...job.context }
           job.files = [...(previous.files || []), ...job.files]
-          queue.stop(room, state.active)
+          queue.stop(room, state.active, undefined, true)
         }
       }
-      if (queue.paused || queue.jobs.length >= 20)
+      if (queue.jobs.length >= 20)
         return reply('Queue unavailable. Please resend later.')
-      queue.enqueue({ ...job, permission })
+      queue.enqueue({ ...job, permission, ...(queue.local(room, state.active).some(j => j.held) ? { held: true } : {}) })
 
       const hadRunning = Boolean(queue.current)
       const execution = queue.pump()
@@ -1013,6 +1051,13 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
       return gate.ask(job, selected, reply, submit)
     }
     return submit(mode ? bounded(mode, selected.permission) : undefined)
+  }
+  handle.shutdown = () => {
+    shuttingDown = true
+    gate.cancel()
+    checks.cancel()
+    release.cancel()
+    queue.shutdown()
   }
   return handle
 }

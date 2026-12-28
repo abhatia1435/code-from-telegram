@@ -23,7 +23,7 @@ Code from Telegram connects your own Telegram bot to a coding assistant running 
 
 **Keep a task moving while you do something else.** Ask Codex: “Run the tests and summarize any failures.” The bot updates its progress in Telegram and sends the result when it finishes.
 
-Each project can have its own conversation. Switch between them and pick up where you left off. Use **Sessions** to return to an earlier chat.
+Work on several projects at once. Each project keeps its own conversation, and switching chats leaves the other tasks running. Use **Sessions** to return to an earlier chat, or link an existing Telegram group topic to it.
 
 ## What it looks like in Telegram
 
@@ -106,7 +106,7 @@ Replace the example path with your project folder. Use version control and revie
 
 You can use normal language. You do not need to memorize a command list.
 
-- Send another message to correct a running task. The bot restarts that turn with your update.
+- Send another message to correct a running task. The bot restarts that turn with your update and keeps separately queued requests.
 - Use `/ask` followed by a new request to queue a separate task.
 - Tap **Pause** to keep the task for later. Tap **Resume** to continue it.
 - Change **Reasoning**, **Model**, **Agent** or **Account** while work is running. The bot interrupts that turn and continues the saved task with your new choice. If you paused it yourself, it stays paused until you resume.
@@ -159,7 +159,9 @@ Ask for a report, spreadsheet, document or ZIP and it arrives as an attachment w
 
 Set `WORKSPACE` to your projects' parent folder and add `PROJECTS='{"shop":"shop","api":"services/api"}'` to the host settings. Restart and use `/project`. Choosing a project again resumes its chat. `/new` starts another conversation in that project.
 
-Independent accounts and project folders can run at the same time. Shared accounts and overlapping folders wait their turn. Use `/worktree` for a separate Git working copy when you need isolated changes. The queue holds up to 20 jobs. After a restart, interrupted work is not replayed. An empty queue never needs recovery. Use `/queue resume` for saved waiting requests. Tasks you paused remain saved until you explicitly resume them.
+Up to five independent projects can run at once, even on the same login. Tasks sharing a conversation, provider thread or overlapping folder wait their turn. Use `/worktree` for a separate Git working copy when you need isolated changes. Account selection stays manual, and the queue holds up to 20 jobs.
+
+After a restart, interrupted tasks are marked stopped instead of being replayed. Use `/queue resume` for saved waiting work. Paused or recovered tasks do not block unrelated conversations. Completed replies that fail to send are saved and retried; `/queue` includes a **Retry replies** button when needed.
 
 Advanced mode adds `/team` for project roles and reviewers. A second assistant can review changes, with additional provider usage. Plans require approval before edits begin.
 
@@ -167,7 +169,9 @@ Set `PROJECT_CHECKS='{"shop":"test"}'` for a trusted npm test script. Open `/che
 
 `/release` previews committed worktree changes. Draft pull requests require GitHub CLI authentication and a setting such as `GITHUB_DRAFTS='{"shop":{"repo":"owner/shop","base":"main"}}'`. Push the branch separately. The bot asks before creating a draft for an eligible private repository. You handle merging and publication.
 
-To connect a group, add the bot and send `/connect@YourBotUsername`. Only the owner can issue commands. Group members can read replies. Forum topics keep separate conversations.
+To connect a group, add the bot and send `/connect@YourBotUsername`. Approve additional groups through `/groups` in private chat. Inside each project topic, send `/link` and choose the existing conversation. The topic then shares that conversation and its saved context with your DM. Switching one topic does not change your DM selection. `/topics` shows the saved links.
+
+Only the owner can issue commands, but group members can read replies. Linked topics accept ordinary messages from the owner. If Telegram privacy mode prevents those messages from reaching the bot, mention the bot or make it a group administrator. Unlinked topics keep their own conversations. Restore the bot database when changing hosts to retain links; fresh installations cannot discover old topic IDs automatically.
 
 </details>
 

@@ -467,3 +467,50 @@ test('cancelling photo delivery prevents a later original-file upload', async ()
     }, controller.signal))
   assert.deepEqual(methods, ['sendPhoto'])
 })
+
+test('typing stops on cancellation even while the provider ignores abort', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const controller = new AbortController()
+  const calls = []
+  let finish, entered
+  const started = new Promise(resolve => { entered = resolve })
+  const run = createTaskRunner({
+    ...options,
+    api: async (...args) => { calls.push(args) },
+    execute: () => new Promise(resolve => { finish = resolve; entered() }),
+  })
+  const running = run({ ...task(), signal: controller.signal })
+  const rejected = assert.rejects(running, { name: 'AbortError' })
+  await started
+  assert.equal(calls.length, 1)
+  t.mock.timers.tick(4500)
+  await Promise.resolve()
+  assert.equal(calls.length, 2)
+  controller.abort()
+  assert.ok(calls.every(call => call[2].aborted))
+  t.mock.timers.tick(45000)
+  assert.equal(calls.length, 2)
+  finish('late result')
+  await rejected
+})
+
+test('typing never overlaps requests and aborts outstanding activity when a task finishes', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const calls = []
+  let finish, entered
+  const started = new Promise(resolve => { entered = resolve })
+  const run = createTaskRunner({
+    ...options,
+    api: (...args) => { calls.push(args); return new Promise(() => {}) },
+    execute: () => new Promise(resolve => { finish = resolve; entered() }),
+  })
+  const running = run(task())
+  await started
+  t.mock.timers.tick(45000)
+  assert.equal(calls.length, 1)
+  finish('done')
+  assert.equal(await running, 'done')
+  assert.equal(calls[0][2].aborted, true)
+  t.mock.timers.tick(45000)
+  assert.equal(calls.length, 1)
+})

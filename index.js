@@ -32,6 +32,7 @@ async function api(method, params = {}, signal = AbortSignal.timeout(45000)) {
   if (!data.ok)
     throw Object.assign(Error(method + ' failed (' + response.status + ')'), {
       telegramCode: data.error_code || response.status,
+      retryAfter: data.parameters?.retry_after,
       missing: /message to edit not found|message can't be edited/i.test(
         data.description || '',
       ),
@@ -114,9 +115,20 @@ export async function main() {
     directState.views?.[active ? active.project || 'default' : directState.project || 'default'],
   )
   const monitor = () => svc.monitor().catch(() => console.error('Usage check failed.'))
-  setInterval(monitor, 300000)
+  const monitorTimer = setInterval(monitor, 300000)
   void monitor()
   const handle = bridge({ owner, group, me, store, run, send, mode, svc, progress, download })
+  let stopping = false
+  const shutdown = () => {
+    if (stopping) return
+    stopping = true
+    clearInterval(monitorTimer)
+    handle.shutdown()
+    // Cancellation persists final replies for the next host before exiting.
+    setTimeout(() => process.exit(0), 3000).unref()
+  }
+  process.once('SIGTERM', shutdown)
+  process.once('SIGINT', shutdown)
   console.log('Polling @' + me.username + ' · ' + mode + ' · ' + workspace)
   const health = store.read('telegram-health')
   function record(event) {
@@ -135,12 +147,14 @@ export async function main() {
     (health.failures
       ? '\nFailures: ' + health.failures + ' · ' + (health.lastError || 'unknown')
       : '')
-  let offset
-  for (;;) {
+  let offset = store.read('telegram-offset').next
+  for (; !stopping;) {
     try {
       const updates = await poll(api, offset, record)
+      if (stopping) break
       for (const update of updates) {
         offset = update.update_id + 1
+        store.write('telegram-offset', { next: offset })
         const q = update.callback_query
         if (q) void api('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {})
         const m = q ? callbackMessage(q, owner, botId) : update.message

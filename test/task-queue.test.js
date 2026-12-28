@@ -169,7 +169,7 @@ test('workspace locks block related projects without blocking unrelated worktree
   f.store.close()
 })
 
-test('automatic routing uses a separate account thread and still serializes that account', async () => {
+test('automatic routing preserves account threads while independent projects share a login', async () => {
   const f = fixture({ svc: {
     autoRouting: () => true,
     chooseAccount: async () => 'slot1',
@@ -184,7 +184,7 @@ test('automatic routing uses a separate account thread and still serializes that
   f.add(2)
   const done = f.queue.pump()
   await tick()
-  assert.equal(f.runs.length, 1)
+  assert.equal(f.runs.length, 2)
   assert.equal(f.runs[0].turn.account, 'slot1')
   assert.equal(f.runs[0].turn.id, 'other-thread')
   f.runs[0].turn.save('new-thread')

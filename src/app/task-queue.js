@@ -1,3 +1,4 @@
+import { deliveryQueue } from './delivery.js'
 import { randomBytes } from 'node:crypto'
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { realpathSync } from 'node:fs'
@@ -41,18 +42,28 @@ function abortable(work, signal) {
   )
 }
 
-// Serialize shared accounts/workspaces; run independent projects concurrently.
+// Serialize shared sessions/workspaces; independent projects may share a login.
 export function taskQueue({ store, run, send, svc, progress, belongs }) {
-  const jobs = (store.read('jobs').queue || []).filter((j) => {
+  const deliveries = deliveryQueue({ store, send, belongs })
+  const recovered = store.read('jobs').queue || []
+  const jobs = recovered.filter((j) => {
     if (!j || j.started || j.check || !belongs(j)) return false
     const session = store.read(j.room).list?.[j.n - 1]
     return session && (!j.uid || session.uid === j.uid)
   })
   const persist = () => store.write('jobs', { queue: jobs })
+  for (const job of recovered) {
+    if (!job?.started || !belongs(job) || deliveries.items.some(item => item.jobId && item.jobId === job.jobId)) continue
+    deliveries.add({ ...job, editId: job.cardId,
+      answer: '**Interrupted after restart**\nThis task was stopped when the host restarted. Check for partial changes before sending a follow-up.',
+    })
+  }
+  for (const job of jobs) if (!job.held) job.recovered = true
   persist()
+  void deliveries.flush()
   const active = new Map()
   let scheduling, reschedule = false
-  let paused = jobs.length > 0
+  let paused = false
   const executionSession = (job, session) => job.autoAccount
     ? { ...session, account: job.autoAccount } : session
   function resources(job) {
@@ -61,6 +72,8 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     const target = selected && route(job.team ? assigned(selected, job.team) : selected, svc)
     return {
       account: target?.account || 'main',
+      thread: target?.id,
+      key: target?.key,
       workspace: session?.workspace || svc?.workspace,
     }
   }
@@ -68,7 +81,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     if (a.room === b.room && a.n === b.n) return true
     const x = resources(a),
       y = resources(b)
-    if (x.account === y.account) return true
+    if (x.thread && x.thread === y.thread && x.key === y.key) return true
     if (!x.workspace || !y.workspace) return true
     return overlaps(x.workspace, y.workspace)
   }
@@ -92,7 +105,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     }
   }
   function runnable(job) {
-    if (job.held || !belongs(job)) return false
+    if (job.held || job.recovered || !belongs(job)) return false
     const session = store.read(job.room).list[job.n - 1]
     if (!session || (job.uid && session.uid !== job.uid)) return false
     // Only the live, confirmed job has a runner. A restart cannot replay it.
@@ -122,10 +135,12 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     )
   }
   function pump() {
+    void deliveries.flush()
     if (paused) return
     if (svc?.autoRouting?.()) return pumpAutomatic()
     const started = []
     for (const job of jobs) {
+      if (active.size >= 5) break
       if (active.has(job) || job.started || !ready(job)) continue
       if ([...active.keys()].some((other) => conflicts(job, other))) continue
       started.push(execute(job))
@@ -140,7 +155,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       do {
         reschedule = false
         for (const job of jobs.slice()) {
-          if (paused) break
+          if (paused || active.size >= 5) break
           if (!jobs.includes(job) || active.has(job) || job.started || !ready(job)) continue
           delete job.autoAccount
           if ([...active.keys()].some(other => conflicts(job, other))) continue
@@ -152,6 +167,12 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
             const account = await svc.chooseAccount(target.account)
             // Stop/sign-out can remove a request while its quota lookup is pending.
             if (!jobs.includes(job) || paused || !ready(job)) continue
+            const latest = store.read(job.room).list[job.n - 1]
+            const currentTarget = route(job.team ? assigned(latest, job.team) : latest, svc)
+            if (currentTarget.key !== target.key || currentTarget.selectedModel !== target.selectedModel) {
+              reschedule = true
+              continue
+            }
             if (!account) {
               jobs.splice(jobs.indexOf(job), 1)
               persist()
@@ -179,6 +200,19 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     active.set(job, current)
     const state = store.read(room)
     const session = state.list[n - 1]
+    let savedSession = structuredClone(session)
+    const saveWorking = () => {
+      const latest = store.read(room).list[n - 1]
+      if (latest?.uid !== session.uid) throw Error('Session changed')
+      for (const key of new Set([...Object.keys(savedSession), ...Object.keys(session)])) {
+        if (JSON.stringify(savedSession[key]) === JSON.stringify(session[key])) continue
+        if (key === 'threads') latest.threads = { ...latest.threads, ...session.threads }
+        else if (key in session) latest[key] = session[key]
+        else delete latest[key]
+      }
+      store.saveSession(room, n, latest)
+      savedSession = structuredClone(session)
+    }
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1800000)])
     let display
     try {
@@ -194,6 +228,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         return
       }
       job.started = true
+      job.jobId ||= nonce()
       persist()
       display = progress?.(
         message,
@@ -203,6 +238,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         '/stop ' + current.token,
         job.check,
         !job.check && !job.approved ? '/pause ' + current.token : undefined,
+        id => { job.cardId = id; persist() },
       )
       let answer, buttons, checked
       const started = Date.now()
@@ -266,7 +302,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
               'Approval expired before execution. Revise the plan with /proposal.',
             )
           delete session.plan
-          store.saveSession(room, n, session)
+          saveWorking()
         }
         if (job.direct && target.provider === 'codex') {
           const previousAccount = session.lastAccountUsed || session.account || 'main'
@@ -276,7 +312,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
             )).catch(() => {})
           }
           session.lastAccountUsed = target.account
-          store.saveSession(room, n, session)
+          saveWorking()
         }
         const developer = job.team?.roles.developer
         const result = await abortable(
@@ -307,7 +343,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
               if (signal.aborted) return
               session.threads[target.key] = id
               if (target.key === 'codex:main') session.id = id
-              store.saveSession(room, n, session)
+              saveWorking()
             },
           }),
           signal,
@@ -357,7 +393,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
               buttons = [[btn('Draft a plan', '/draft ' + token)]]
             }
           }
-          store.saveSession(room, n, session)
+          saveWorking()
           store.log(room, n, job.request + '\n' + answer)
         } else if (!signal.aborted) {
           delete session.findings
@@ -375,7 +411,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
             session.handoff = { request: job.request.slice(0, 2000), answer: answer.slice(0, 4000) }
           }
           delete session.snapshot
-          store.saveSession(room, n, session)
+          saveWorking()
           store.log(room, n, job.request + '\n' + answer)
         }
       } catch (error) {
@@ -403,16 +439,34 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
           latest.runs = [record, ...(latest.runs || [])].slice(0, 12)
           store.saveSession(room, n, latest)
         }
-        // Network delivery and capacity checks must never hold a worker lane.
+        const pausedTask = current.pausing && !current.continuing
+        const finalAnswer = pausedTask
+          ? '**Paused**\nThe task is saved. Change settings or resume when ready.'
+          : current.continuing ? '**Continuing with updated settings**'
+          : signal.aborted ? '**Stopped**\nCheck your files for partial changes.' : answer
+        const finalButtons = pausedTask ? [[btn('Resume', '/resume ' + current.resumeToken)]]
+          : signal.aborted ? undefined : buttons
+        await Promise.resolve()
+        const prepared = display?.prepare?.(finalAnswer, finalButtons) ||
+          { answer: finalAnswer, keys: finalButtons, editId: job.cardId }
+        if (pausedTask) {
+          const continuation = jobs.find(j => j.resumeToken === current.resumeToken)
+          if (continuation && prepared.editId) continuation.pausedCard = { editId: prepared.editId, message }
+        }
+        const receipt = deliveries.add({ room, n, jobId: job.jobId, uid: session.uid, profile: job.profile,
+          direct: job.direct, message, ...(pausedTask ? { control: current.resumeToken } : {}), ...prepared })
+        // Save the delivery before removing work, so a failed send never loses the result.
         const index = jobs.indexOf(job)
         if (index >= 0) jobs.splice(index, 1)
         active.delete(job)
         persist()
+        const delivery = deliveries.deliver(receipt, display && !display.prepare ? () => {
+          if (pausedTask && display.pause) return display.pause('/resume ' + current.resumeToken)
+          if (signal.aborted && display.stop) return display.stop()
+          return display.finish?.(answer, buttons)
+        } : undefined)
         if (!paused) void pump()
-        if (current.pausing && display?.pause) await display.pause('/resume ' + current.resumeToken)
-        else if (signal.aborted) await display?.stop()
-        else if (display) await display.finish(answer, buttons)
-        else await send(message, answer, buttons)
+        await delivery
       }
     } catch {
       console.error('Task or delivery failed.')
@@ -433,6 +487,17 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
   }
 
   return {
+    get deliveries() { return deliveries.items },
+    retryDeliveries: () => deliveries.flush(true),
+    close: () => deliveries.close(),
+    shutdown() {
+      paused = true
+      for (const current of active.values()) {
+        current.pausing = false
+        current.controller.abort()
+      }
+      deliveries.close()
+    },
     get jobs() {
       return jobs.slice()
     },
@@ -440,24 +505,26 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       return active.values().next().value
     },
     get paused() {
-      return paused
+      return jobs.some(j => j.recovered)
     },
     local,
-    blocked: (job) => !ready(job),
+    blocked: (job) => !job.held && !job.recovered && !ready(job),
     workspaceBusy: workspace => jobs.some(job => overlaps(workspace, resources(job).workspace)),
     clear,
     pump,
     status(room, n) {
       const pending = local(room, n)
       if (!pending.length) return 'Ready'
-      if (paused || pending.every(j => j.held || active.get(j)?.pausing)) return 'Paused'
+      if (pending.every(j => j.held || j.recovered || active.get(j)?.pausing)) return 'Paused'
       if (pending.every((j) => !active.has(j) && !ready(j))) return 'Blocked'
       return [...active.values()].some((j) => j.room === room && j.n === n)
         ? 'Running'
         : 'Queued'
     },
     enqueue(job) {
-      jobs.push(job)
+      const before = job.steering ? jobs.findIndex(j => j.room === job.room && j.n === job.n && !active.has(j)) : -1
+      if (before >= 0) jobs.splice(before, 0, job)
+      else jobs.push(job)
       persist()
     },
     running(room, n) {
@@ -474,6 +541,8 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         const [job, current] = entry
         const continuation = { ...job, held: true, continuing: true, resumeToken: nonce() }
         delete continuation.started
+        delete continuation.jobId
+        delete continuation.cardId
         current.pausing = true
         current.resumeToken = continuation.resumeToken
         jobs.splice(jobs.indexOf(job) + 1, 0, continuation)
@@ -490,11 +559,19 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       if (!target) return false
       const waiting = local(room, target).filter(j => j.held)
       if (!waiting.length) return false
-      if (paused) {
-        for (const job of jobs) if (job.room !== room || job.n !== target) job.held = true
-        paused = false
+      for (const current of active.values()) if (current.room === room && current.n === target && current.pausing) current.continuing = true
+      for (const job of waiting) {
+        if (job.resumeToken) deliveries.cancel(item => item.control === job.resumeToken)
+        if (job.pausedCard) {
+          const receipt = deliveries.add({ room, n: target, uid: job.uid, profile: job.profile,
+            direct: job.direct, ...job.pausedCard, answer: '**Continuing**\nThe saved task has been resumed.' })
+          void deliveries.deliver(receipt)
+        }
+        delete job.pausedCard
+        delete job.held
+        delete job.resumeToken
+        delete job.recovered
       }
-      for (const job of waiting) { delete job.held; delete job.resumeToken }
       persist()
       if (!paused) void pump()
       return true
@@ -510,6 +587,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       persist()
     },
     cancel(match) {
+      deliveries.cancel(match)
       clear(match)
       for (const [job, current] of active) if (match(job)) { current.pausing = false; current.controller.abort() }
     },
@@ -518,18 +596,20 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       clear(matches)
       for (const [job, current] of active) if (matches(job)) { current.pausing = false; current.controller.abort() }
     },
-    stop(room, n, token) {
+    stop(room, n, token, preserveWaiting = false) {
       const current = [...active.values()].find(
         (j) => j.room === room && (token ? token === j.token : j.n === n),
       )
       if (!current) return false
-      clear((j) => j.room === room && j.n === current.n)
+      clear((j) => j.room === room && j.n === current.n && (!preserveWaiting || j.steering))
       current.pausing = false
       current.controller.abort()
       return true
     },
     resume() {
-      if (!paused || !jobs.every(j => j.held || ready(j))) return false
+      const waiting = jobs.filter(j => j.recovered)
+      if (!waiting.length || waiting.some(j => !j.held && !ready({ ...j, recovered: false }))) return false
+      for (const job of waiting) delete job.recovered
       paused = false
       persist()
       void pump()

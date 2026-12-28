@@ -14,7 +14,7 @@ export const help = [
   '**Work**',
   '/team   /brief   /auto   /plan   /research   /discovery',
   '/proposal   /memory   /remember   /forget',
-  '/project   /worktree   /changes   /topic   /topics',
+  '/project   /worktree   /changes   /topic   /topics   /link',
   '/fresh   Restart the current inspection thread',
   '/provider   /workflow   /accounts',
   '/model   /effort   /compact',
@@ -25,7 +25,7 @@ export const help = [
   '/login browser   /login device   /logout',
   '',
   '**Groups**',
-  'Send /connect in a group. Mention me or reply with /ask. Use /groups in private to approve more groups or disconnect one.',
+  'Send /connect in a group. In a project topic, use /link to continue a saved DM conversation. Linked topics accept your normal messages. Elsewhere, mention me or reply with /ask. Use /groups in private to approve more groups or disconnect one.',
 ].join('\n')
 
 export const title = (name) => name.replace(/\s+/g, ' ').trim().slice(0, 64)

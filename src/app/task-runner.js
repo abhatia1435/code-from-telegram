@@ -45,16 +45,34 @@ export function createTaskRunner({
       throw new InputError('Use Codex for attachments. This agent currently accepts text only.')
     if (turn.compact) return compactTurn({ ...turn, workspace, mode })
     const dir = await mkdtemp(join(tmpdir(), 'ai-bridge-'))
-    const typing = () =>
-      api('sendChatAction', {
-        chat_id: message.chat.id,
-        action: 'typing',
-        message_thread_id: message.is_topic_message ? message.message_thread_id : undefined,
-      }).catch(() => {})
-    typing()
+    const typingController = new AbortController()
+    let typingBusy = false
+    const typing = async () => {
+      if (typingController.signal.aborted || turn.signal.aborted || typingBusy) return
+      typingBusy = true
+      try {
+        await api('sendChatAction', {
+          chat_id: message.chat.id,
+          action: 'typing',
+          message_thread_id: message.is_topic_message ? message.message_thread_id : undefined,
+        }, AbortSignal.any([typingController.signal, AbortSignal.timeout(4000)]))
+      } catch {
+        // Typing is best effort and must never block or fail a task.
+      } finally {
+        typingBusy = false
+      }
+    }
     const timer = setInterval(typing, 4500)
+    const stopTyping = () => {
+      clearInterval(timer)
+      typingController.abort()
+    }
+    turn.signal.addEventListener('abort', stopTyping, { once: true })
+    if (turn.signal.aborted) stopTyping()
+    else void typing()
     const images = []
     try {
+      turn.signal.throwIfAborted()
       for (const [index, [file, ext]] of files.entries()) {
         const voice = ext === 'ogg'
         if (voice && !whisperPython)
@@ -142,7 +160,8 @@ export function createTaskRunner({
       }
       return notices.length ? notices.join('\n') + '\n\n' + answer : answer
     } finally {
-      clearInterval(timer)
+      stopTyping()
+      turn.signal.removeEventListener('abort', stopTyping)
       await rm(dir, { recursive: true, force: true, maxRetries: 3 })
     }
   }

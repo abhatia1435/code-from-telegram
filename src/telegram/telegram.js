@@ -25,10 +25,13 @@ function bindButtons(keys, tag) {
 }
 
 export function telegram(api) {
-  async function send(m, value, keys, editId = m.editId, footer = '') {
+  async function send(m, value, keys, editId = m.editId, footer = '', signal, onSent, delivery) {
+    signal?.throwIfAborted()
     const pages = render(value)
     let first
     for (const [index, page] of pages.entries()) {
+      signal?.throwIfAborted()
+      editId = delivery?.messageIds?.[index] || editId
       const data = {
         chat_id: m.chat.id,
         link_preview_options: { is_disabled: true },
@@ -36,8 +39,8 @@ export function telegram(api) {
         text: page.text + (footer ? '\n\n' + footer : ''),
         reply_markup:
           keys && index === pages.length - 1
-            ? { inline_keyboard: bindButtons(keys, m.sessionTag?.()) }
-            : undefined,
+            ? { inline_keyboard: bindButtons(keys, m.sessionTag?.() || m.sessionTagValue) }
+            : { inline_keyboard: [] },
       }
       const post = () =>
         api('sendMessage', {
@@ -47,25 +50,33 @@ export function telegram(api) {
             m.message_id && !m.editId
               ? { message_id: m.message_id, allow_sending_without_reply: true }
               : undefined,
-        })
+        }, signal)
       const result = editId
-        ? await api('editMessageText', { ...data, message_id: editId }).catch((e) => {
+        ? await api('editMessageText', { ...data, message_id: editId }, signal).catch((e) => {
             if (e.unchanged) return { message_id: editId }
+            if (!e.missing || signal?.aborted) throw e
             return post()
           })
         : await post()
+      if (delivery) {
+        delivery.messageIds ||= []
+        delivery.messageIds[index] = result.message_id
+      }
+      onSent?.(result.message_id, index)
       first ??= result.message_id
       editId = undefined
       if (index < pages.length - 1) await new Promise((r) => setTimeout(r, 1200))
     }
     return first
   }
-  function progress(m, n, compact, name, stop = '/stop', check, pause) {
+  function progress(m, n, compact, name, stop = '/stop', check, pause, onCard) {
     const start = Date.now()
-    let tokens
+    let tokens, card, terminal, finished = false
+    const refresh = new AbortController()
     const trail = []
     let label = check ? 'Running ' + check : compact ? 'Compacting conversation' : 'Working'
     const update = (kind, text) => {
+      if (finished) return
       const next =
         kind === 'commentary' && typeof text === 'string'
           ? text.replace(/\s+/g, ' ').trim().slice(0, 180)
@@ -91,8 +102,9 @@ export function telegram(api) {
             .map((x) => '>>> ' + x)
             .join('\n')
         : ''
-    const show = (id) =>
-      send(
+    const show = async () => {
+      if (finished) return card
+      const id = await send(
         m,
         strong(label) +
           '   ' +
@@ -101,35 +113,50 @@ export function telegram(api) {
           (name || 'Current conversation') +
           activity(),
         [[...(pause ? [btn('Pause', pause)] : []), btn('Stop', stop, 'danger')]],
-        id,
+        card,
+        '',
+        AbortSignal.any([refresh.signal, AbortSignal.timeout(4000)]),
+        id => {
+          card = id
+          onCard?.(id)
+          // Reconcile a response that completed after terminal feedback.
+          if (finished) void send(m, '**This turn has ended**\nOpen /menu for the current status.', undefined, id).catch(() => {})
+        },
       )
-    let pending = show().catch(() => undefined)
+      return id
+    }
+    let pending = show().catch(() => card)
     let editing = false
     const timer = setInterval(() => {
-      if (editing) return
+      if (editing || finished) return
       editing = true
       pending = pending
-        .then((id) => show(id).catch(() => id))
+        .then(() => show().catch(() => card))
         .finally(() => {
           editing = false
         })
     }, 4000)
-    const finish = async (answer, keys) => {
+    const prepare = (answer, keys) => {
+      finished = true
       clearInterval(timer)
+      refresh.abort()
       const elapsed = Date.now() - start
-      const summary = trail.length ? activity() + '\n\n' : ''
-      return send(
-        m,
-        summary.trimStart() + answer,
+      terminal = {
+        answer: (trail.length ? activity().trimStart() + '\n\n' : '') + answer,
         keys,
-        await pending,
-        check && tokens === null
-          ? Math.ceil(elapsed / 1000) + 's · Checks'
-          : taskFooter(elapsed, tokens),
-      )
+        footer: check && tokens === null ? Math.ceil(elapsed / 1000) + 's · Checks' : taskFooter(elapsed, tokens),
+      }
+      return { ...terminal, editId: card }
+    }
+    const finish = async (answer, keys) => {
+      // Let an already-resolved initial post register its ID, without waiting on network.
+      await Promise.resolve()
+      const result = prepare(answer, keys)
+      return send(m, result.answer, keys, result.editId, result.footer)
     }
     return {
       update,
+      prepare,
       usage: (count) => {
         if (Number.isFinite(count) && count >= 0) tokens = (tokens ?? 0) + count
       },
@@ -154,7 +181,7 @@ export function callbackMessage(q, owner, bot) {
     q.from?.id !== owner ||
     q.from.is_bot ||
     q.message?.from?.id !== bot ||
-    !/^\/(?:download|draft|team|cfg|proposal|approve|reject|revise|memory|groups|disconnect|allowgroup|topics|fresh|project|worktree|balance|tune|agents|mode|access|grant|setup|alerts|inspect|signin|signout|logout|browser|device|addaccount|accounts|account|routing|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|changes|diff|checks|release|tools|budget|history|queue|stop|pause|resume|stopall|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
+    !/^\/(?:link|download|draft|team|cfg|proposal|approve|reject|revise|memory|groups|disconnect|allowgroup|topics|fresh|project|worktree|balance|tune|agents|mode|access|grant|setup|alerts|inspect|signin|signout|logout|browser|device|addaccount|accounts|account|routing|provider|workflow|use|sessions|archived|restore|confirm|model|effort|menu|help|new|settings|usage|health|changes|diff|checks|release|tools|budget|history|queue|stop|pause|resume|stopall|rename|archive|delete|compact|search|desktop|pick|dismiss|login|prompt|keep)(?: [\w.-]+)?$/.test(
       data,
     )
   )

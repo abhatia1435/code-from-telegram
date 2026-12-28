@@ -111,7 +111,7 @@ export async function sendExport(token, owner, name, file, preview = false, requ
     if (photo) return sendExport(token, owner, name, file, false, request, signal)
     return
   }
-  if (photo && response.status === 400) return sendExport(token, owner, name, file, false, request)
+  if (photo && response.status === 400) return sendExport(token, owner, name, file, false, request, signal)
   throw Error('File delivery failed')
 }
 

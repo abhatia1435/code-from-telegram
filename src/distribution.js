@@ -17,6 +17,7 @@ export const runtimeFiles = [
   "src/distribution.js",
   "src/runtime.js",
   "src/app/bridge.js",
+  "src/app/delivery.js",
   "src/app/task-queue.js",
   "src/app/task-runner.js",
   "src/app/planning.js",
@@ -42,6 +43,7 @@ export const runtimeFiles = [
   "src/telegram/ui.js",
   "src/telegram/commands.js",
   "src/telegram/groups.js",
+  "src/telegram/topics.js",
   "src/telegram/poll.js",
   "src/telegram/attachments.js"
 ]

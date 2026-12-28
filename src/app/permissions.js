@@ -11,7 +11,7 @@ export function bounded(ceiling, requested) {
 }
 export function permissions(ceiling, btn, back, label) {
   // An unapproved request is never persisted in the job queue.
-  let pending
+  const requests = new Map()
   const nonce = () => randomBytes(10).toString('hex')
   function menu({ direct, session, reply, arg, busy, save, callback, inspect }) {
     if (!direct)
@@ -23,6 +23,7 @@ export function permissions(ceiling, btn, back, label) {
       ])
     if (inspect)
       return reply('This agent is limited to inspection. Choose Codex to edit files.', [back])
+    const pending = requests.get(session.uid)
     const confirmOnly = ceiling === 'confirm-full'
     const max = confirmOnly ? 2 : levels.indexOf(ceiling)
     if (!arg)
@@ -45,7 +46,7 @@ export function permissions(ceiling, btn, back, label) {
       return reply('Finish the current work before changing access.', [back])
     if (arg === 'full' && max === 2) {
       const token = nonce()
-      pending = { uid: session.uid, token, expires: Date.now() + 60000, kind: 'full' }
+      requests.set(session.uid, { uid: session.uid, token, expires: Date.now() + 60000, kind: 'full' })
       return reply(
         'Allow all commands and files available to the host user for this session? This includes files outside your project. No further prompts.',
         [[btn('Confirm full access', '/access ' + token, 'danger'), btn('Cancel', '/menu')]],
@@ -66,7 +67,7 @@ export function permissions(ceiling, btn, back, label) {
     ) {
       session.permission = arg
     } else return reply('Access unavailable. Check the host policy or reopen /access.', [back])
-    pending = undefined
+    requests.delete(session.uid)
     save()
     return reply(
       'Session access · ' + (session.permission === 'ask' ? 'Ask me' : label(session.permission)),
@@ -75,7 +76,7 @@ export function permissions(ceiling, btn, back, label) {
   }
   function ask(job, session, reply, submit) {
     const token = nonce()
-    pending = {
+    requests.set(session.uid, {
       kind: 'task',
       token,
       uid: session.uid,
@@ -83,7 +84,7 @@ export function permissions(ceiling, btn, back, label) {
       submit,
       room: job.room,
       fingerprint: JSON.stringify(session),
-    }
+    })
     return reply(
       '**Allow workspace access for one task?**\n\n' +
         (job.request || 'Attachment').slice(0, 220).replace(/[*`<>]/g, '') +
@@ -98,6 +99,7 @@ export function permissions(ceiling, btn, back, label) {
     )
   }
   function decide({ arg, direct, callback, session, room, reply, busy }) {
+    const pending = requests.get(session?.uid)
     const [choice, token, extra] = arg.split('.')
     if (
       !callback ||
@@ -113,7 +115,7 @@ export function permissions(ceiling, btn, back, label) {
     )
       return reply('This request is no longer available. Resend the task.', [back])
     const { submit } = pending
-    pending = undefined
+    requests.delete(session.uid)
     if (!['yes', 'read'].includes(choice)) return reply('Cancelled. Nothing ran.', [back])
     return submit(bounded(ceiling, choice === 'yes' ? 'workspace-write' : 'read-only'))
   }
@@ -121,8 +123,9 @@ export function permissions(ceiling, btn, back, label) {
     menu,
     ask,
     decide,
-    cancel() {
-      pending = undefined
+    cancel(uid) {
+      if (uid === undefined) requests.clear()
+      else requests.delete(uid)
     },
   }
 }

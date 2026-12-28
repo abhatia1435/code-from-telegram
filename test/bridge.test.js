@@ -106,7 +106,8 @@ test('busy session can be cancelled only by the owner', async () => {
   await msg('/cancel', { from: { id: 2 } })
   await msg('/cancel')
   await pending
-  assert.equal(sends.length, 2)
+  assert.equal(sends.length, 3)
+  assert.match(sends[2], /Stopped/)
   assert.match(sends[0], /Choose an existing session number/)
   assert.match(sends[1], /Stop/)
 })
