@@ -12,6 +12,7 @@ test(
   async (t) => {
     const program = `const {spawn}=require('node:child_process');
     process.on('SIGTERM',()=>{});
+    process.stdin.on('end',()=>process.exit(0)); process.stdin.resume();
     const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'ignore'});
     console.log(child.pid); setInterval(()=>{},1000);`
     const child = spawn(process.execPath, ['-e', program], {

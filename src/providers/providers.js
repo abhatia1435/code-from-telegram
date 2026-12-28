@@ -51,7 +51,6 @@ export async function openCode(
   })
   const abort = () => {
     terminate(child)
-    child.stdout.destroy()
   }
   signal.addEventListener('abort', abort, { once: true })
   child.stdin.on('error', () => {})

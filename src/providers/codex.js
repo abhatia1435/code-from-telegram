@@ -65,15 +65,14 @@ export async function rpc(workspace, home, action, signal = AbortSignal.timeout(
   const exited = new Promise((resolve) => child.once('close', resolve))
   const pending = new Map()
   let seq = 0,
-    closed = false
+    closed = false,
+    stopped
   function close() {
     if (closed) return
     closed = true
     for (const { reject } of pending.values()) reject(Error('Codex connection closed'))
     pending.clear()
-    child.stdin.end()
-    child.stdout.destroy()
-    terminate(child)
+    stopped = terminate(child)
   }
   signal.addEventListener('abort', close, { once: true })
   child.once('error', close)
@@ -122,6 +121,7 @@ export async function rpc(workspace, home, action, signal = AbortSignal.timeout(
     signal.removeEventListener('abort', close)
     lines.close()
     close()
+    await stopped
     let deadline
     await Promise.race([
       exited,

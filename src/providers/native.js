@@ -103,7 +103,6 @@ async function invoke(bin, args, cwd, env, input, signal, start) {
   })
   const stop = () => {
     terminate(child)
-    child.stdout.destroy()
   }
   signal.addEventListener('abort', stop, { once: true })
   child.stdin.on('error', () => {})

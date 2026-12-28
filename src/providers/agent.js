@@ -50,7 +50,6 @@ export async function runAgent(
   })
   const cancel = () => {
     terminate(child)
-    child.stdout.destroy()
   }
   signal.addEventListener('abort', cancel, { once: true })
   child.stdin.on('error', () => {})
