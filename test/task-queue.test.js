@@ -396,3 +396,28 @@ test('Stop during a quota fallback prevents the replacement from running', async
   assert.match(f.sent.at(-1), /Stopped/)
   f.queue.close(); f.store.close()
 })
+
+for (const outcome of ['completed', 'failed', 'stopped', 'paused']) {
+  test('a resumed task reports its real outcome when ' + outcome, async () => {
+    const f = fixture()
+    f.add(); const first = f.queue.pump()
+    const token = f.queue.pause(f.room, 1)
+    await first
+    assert.equal(f.queue.resumeSession(f.room, 1, token), true)
+    await tick()
+    assert.equal(f.runs[1].turn.continuing, true, 'The worker still receives continuation context')
+    if (outcome === 'completed') f.runs[1].resolve('The actual completed answer')
+    if (outcome === 'failed') f.runs[1].resolve(Promise.reject(Error('provider unavailable')))
+    if (outcome === 'stopped') f.queue.stop(f.room, 1)
+    if (outcome === 'paused') assert.ok(f.queue.pause(f.room, 1))
+    await tick()
+    const expected = { completed: /The actual completed answer/, failed: /Task failed/, stopped: /Stopped/, paused: /Paused/ }
+    try {
+      assert.match(f.sent.at(-1), expected[outcome])
+      assert.doesNotMatch(f.sent.at(-1), /Continuing with updated settings/)
+      if (outcome === 'paused') assert.equal(f.queue.status(f.room, 1), 'Paused')
+    } finally {
+      f.queue.emergency(); await tick(); f.queue.close(); f.store.close()
+    }
+  })
+}

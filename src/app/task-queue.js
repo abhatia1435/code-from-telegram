@@ -463,10 +463,12 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
           latest.runs = [record, ...(latest.runs || [])].slice(0, 12)
           store.saveSession(room, n, latest)
         }
-        const pausedTask = current.pausing && !current.continuing
+        // job.continuing is persisted input context. Only this cancelled attempt
+        // can be replaced by another attempt; a resumed worker has its own outcome.
+        const pausedTask = current.pausing && !current.replaced
         const finalAnswer = pausedTask
           ? '**Paused**\nThe task is saved. Change settings or resume when ready.'
-          : current.continuing ? '**Continuing with updated settings**'
+          : signal.aborted && current.replaced ? '**Continuing with updated settings**'
           : signal.aborted ? '**Stopped**\nCheck your files for partial changes.' : answer
         const finalButtons = pausedTask ? [[btn('Resume', '/resume ' + current.resumeToken)]]
           : signal.aborted ? undefined : buttons
@@ -592,7 +594,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       if (!target) return false
       const waiting = local(room, target).filter(j => j.held)
       if (!waiting.length) return false
-      for (const current of active.values()) if (current.room === room && current.n === target && current.pausing) current.continuing = true
+      for (const current of active.values()) if (current.room === room && current.n === target && current.pausing) current.replaced = true
       for (const job of waiting) {
         if (job.resumeToken) deliveries.cancel(item => item.control === job.resumeToken)
         if (job.pausedCard) {
