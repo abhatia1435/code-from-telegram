@@ -192,7 +192,7 @@ For a Railway migration, use `node deploy-railway.js --standby` to prepare a wor
 
 For Codex sign-in issues, see the [authentication guide](https://developers.openai.com/codex/auth/). To import a desktop conversation, run `node snapshot.js` from that Codex session, review the saved `desktop.json`, then use `/desktop`.
 
-Provider failures name the assistant and explain the cause when enough evidence is available. Login errors point to reconnection; model errors point to `/model`; missing provider conversations point to `/fresh`. Starting fresh does not restore the old provider context. Codex account names appear only in private failure messages. Reconnect Codex through `/accounts` and `/login` in private; reconnect other assistants on the host.
+Provider failures name the assistant and explain the cause when enough evidence is available. Login errors point to reconnection; model errors point to `/model`; missing provider conversations point to `/fresh`. Starting fresh does not restore the old provider context. Codex account names appear only in private failure messages. Reconnect the affected Codex account through `/accounts` in private, signing it out first if it still appears connected. Reconnect other assistants on the host.
 
 Rate limiting asks you to wait without declaring your account exhausted. Quota errors explain whether automatic switching was attempted. Connection errors suggest checking `/health` and provider status. Unrecognized failures say the cause is unknown. Raw provider diagnostics are not copied into Telegram. A task deadline is reported as **Timed out**, separately from your Stop action. Check partial changes before retrying; a failed task is not automatically replayed after work starts.
 

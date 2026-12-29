@@ -38,7 +38,7 @@ export class ProviderError extends InputError {
     const name = labels[this.provider] || 'The provider'
     const slot = typeof account === 'string' && /^[\w .()-]{1,40}$/.test(account) ? ' (' + account + ' account)' : ''
     const login = this.provider === 'codex'
-      ? 'Open /accounts, select this account and sign in again with /login.'
+      ? 'Open /accounts in private chat, sign out of the affected account if needed, then sign in again.'
       : 'Reconnect this provider on the host, then retry. Open /provider to choose another assistant.'
     const details = {
       auth: 'could not authenticate. ' + login,
