@@ -119,7 +119,7 @@ test('quoted progress stays bounded while final replies contain only the result'
 
 test('task footer formats elapsed time and measured tokens', () => {
   assert.equal(taskFooter(134000, 922900), '2m 14s • 922.9K tokens')
-  assert.equal(taskFooter(999, 0), '0s • 0 tokens')
+  assert.equal(taskFooter(999, 0), '0s')
   assert.equal(taskFooter(1000), '1s')
 })
 

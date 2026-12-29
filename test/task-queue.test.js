@@ -380,6 +380,42 @@ test('rejected fallbacks are bounded and manual routing never retries', async ()
   }
 })
 
+test('private provider failures identify the selected account and explain manual quota handling', async () => {
+  const { ProviderError, CapacityError } = await import('../src/app/errors.js')
+  for (const kind of ['auth', 'quota']) {
+    let runs = 0
+    const f = fixture({
+      svc: { available: () => true, home: () => '/test', autoRouting: () => false, accountLabel: () => 'Work' },
+      run: async () => { runs++; throw kind === 'quota' ? new CapacityError(true) : new ProviderError('codex', kind, { workStarted: false }) },
+    })
+    f.add(); await f.queue.pump()
+    assert.equal(runs, 1)
+    assert.match(f.sent.at(-1), /Codex \(Work account\)/)
+    assert.match(f.sent.at(-1), /No work started/)
+    if (kind === 'quota') assert.match(f.sent.at(-1), /No automatic account switch was attempted/)
+    else assert.match(f.sent.at(-1), /sign in again/)
+    f.queue.close(); f.store.close()
+  }
+})
+
+test('task deadlines report a timeout rather than an owner Stop and never replay the task', async t => {
+  const deadline = new AbortController()
+  const original = AbortSignal.timeout.bind(AbortSignal)
+  t.mock.method(AbortSignal, 'timeout', milliseconds => milliseconds === 1800000 ? deadline.signal : original(milliseconds))
+  const f = fixture()
+  f.add()
+  const done = f.queue.pump()
+  assert.equal(f.runs.length, 1)
+  deadline.abort(new DOMException('Deadline exceeded', 'TimeoutError'))
+  await done
+  assert.match(f.sent.at(-1), /Timed out.*Codex.*Check your files/s)
+  assert.doesNotMatch(f.sent.at(-1), /Stopped/)
+  assert.equal(f.store.read(f.room).list[0].runs[0].outcome, 'Failed')
+  assert.equal(f.queue.jobs.length, 0)
+  assert.equal(f.runs.length, 1)
+  f.queue.close(); f.store.close()
+})
+
 test('Stop during a quota fallback prevents the replacement from running', async () => {
   const { CapacityError } = await import('../src/app/errors.js')
   let release, runs = 0

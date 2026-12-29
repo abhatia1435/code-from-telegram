@@ -182,9 +182,7 @@ export function bridge({ owner, group, me, store, run, send, mode, svc, progress
     if (svc?.onboarding) {
       m.sessionTag = () => {
         if (!profile()) return 'none'
-        const active = store.read(
-          profile() + '/' + m.chat.id + '/' + (m.is_topic_message ? m.message_thread_id : 0),
-        )
+        const active = store.read(scopedRoom.room)
         return active.list[active.active - 1]?.uid?.slice(0, 12) || 'none'
       }
     }

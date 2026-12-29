@@ -6,7 +6,7 @@ import { identify, route, effective, nativeProvider } from '../storage/sessions.
 import { btn, splitChoices } from '../telegram/ui.js'
 import { assigned, settings } from '../projects/team.js'
 import { showPlan } from './planning.js'
-import { InputError, CapacityError } from './errors.js'
+import { InputError, CapacityError, ProviderError } from './errors.js'
 import { taskFooter } from '../telegram/telegram.js'
 import pkg from '../../package.json' with { type: 'json' }
 const nonce = () => randomBytes(8).toString('hex')
@@ -392,9 +392,12 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
             )
           } catch (error) {
             signal.throwIfAborted()
+            if (error instanceof ProviderError && target.provider === 'codex')
+              error.message = error.describe(job.direct ? svc?.accountLabel?.(target.account) || target.account : undefined)
             if (!(error instanceof CapacityError) || target.provider !== 'codex') throw error
             svc?.markExhausted?.(target.account)
-            if (!svc?.autoRouting?.() || !canRoute(job, session, target)) throw error
+            if (!svc?.autoRouting?.() || !canRoute(job, session, target))
+              throw new InputError(error.message + ' No automatic account switch was attempted.')
             if (!error.safeToRetry) {
               throw new InputError(error.message + ' Automatic routing will check another account on your next request.')
             }
@@ -485,12 +488,13 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
       }
       await finish(provider)
       async function finish(provider) {
+        const timedOut = signal.aborted && signal.reason?.name === 'TimeoutError'
         const record = {
           ...(checked && !signal.aborted ? { checked } : {}),
           started,
           duration: Date.now() - started,
           provider,
-          outcome: current.restarting ? 'Interrupted' : current.pausing ? 'Paused' : signal.aborted ? 'Stopped' : outcome,
+          outcome: current.restarting ? 'Interrupted' : current.pausing ? 'Paused' : timedOut ? 'Failed' : signal.aborted ? 'Stopped' : outcome,
           tokens,
           workflow: job.compact ? 'compact' : job.flow || 'solo',
         }
@@ -509,6 +513,11 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
           : pausedTask
           ? '**Paused**\nThe task is saved. Change settings or resume when ready.'
           : signal.aborted && current.replaced ? '**Continuing with updated settings**'
+          : timedOut ? '**Timed out**\n' + (job.check
+            ? 'The project checks exceeded the task time limit. Check partial results before running them again.'
+            : new ProviderError(provider, 'timeout').describe(job.direct && provider === 'codex'
+              ? svc?.accountLabel?.(session.lastAccountUsed || session.account || 'main') || session.lastAccountUsed || session.account || 'main'
+              : undefined))
           : signal.aborted ? '**Stopped**\nCheck your files for partial changes.' : answer
         const finalButtons = pausedTask ? [[btn('Resume', '/resume ' + current.resumeToken)]]
           : signal.aborted ? undefined : buttons
@@ -528,8 +537,8 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         persist()
         const delivery = deliveries.deliver(receipt, display && !display.prepare ? () => {
           if (pausedTask && display.pause) return display.pause('/resume ' + current.resumeToken)
-          if (signal.aborted && display.stop) return display.stop()
-          return display.finish?.(answer, buttons)
+          if (signal.aborted && !timedOut && display.stop) return display.stop()
+          return display.finish?.(finalAnswer, finalButtons)
         } : undefined)
         if (!paused) void pump()
         await delivery

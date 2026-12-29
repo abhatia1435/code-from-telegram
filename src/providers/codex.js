@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline'
 import { globSync } from 'node:fs'
 import { join } from 'node:path'
 
-export function launch(args, cwd, home) {
+export function launch(args, cwd, home, { captureErrors = false } = {}) {
   const [binary] = globSync(
     'node_modules/@openai/codex-' +
       process.platform +
@@ -29,7 +29,7 @@ export function launch(args, cwd, home) {
     env,
     windowsHide: true,
     detached: process.platform !== 'win32',
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', captureErrors ? 'pipe' : 'ignore'],
   })
   child.stdin.on('error', () => {})
   return child

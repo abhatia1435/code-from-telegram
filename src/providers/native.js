@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { providerOutput } from './provider-output.js'
-import { InputError } from '../app/errors.js'
+import { InputError, ProviderError, failureKind, captureFailure } from '../app/errors.js'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const windows = process.platform === 'win32'
@@ -95,10 +95,12 @@ async function invoke(bin, args, cwd, env, input, signal, start) {
     env,
     windowsHide: true,
     detached: process.platform !== 'win32',
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
+  const diagnostic = captureFailure(child)
+  let spawnCode
   const done = new Promise((resolve) => {
-    child.once('error', () => resolve(-1))
+    child.once('error', error => { spawnCode = error.code; resolve(-1) })
     child.once('close', resolve)
   })
   const stop = () => {
@@ -115,9 +117,9 @@ async function invoke(bin, args, cwd, env, input, signal, start) {
       if (size > 8388608) throw Error('Oversized CLI output')
       chunks.push(chunk)
     }
-    if ((await done) !== 0) throw Error('CLI error')
+    const code = await done
     signal.throwIfAborted()
-    return Buffer.concat(chunks).toString('utf8').trim()
+    return { raw: Buffer.concat(chunks).toString('utf8').trim(), code, diagnostic: spawnCode || diagnostic() }
   } finally {
     signal.removeEventListener('abort', stop)
     if (child.exitCode === null) stop()
@@ -129,9 +131,9 @@ export async function nativeRun(
   config = nativeTargets()[provider],
   start = spawn,
 ) {
-  const { driver = provider, label = provider, bin, models } = config || {}
-  if (!bin || !models?.includes(model))
-    throw new InputError('This agent or model is unavailable. Check /provider and /model.')
+  const { driver = provider, bin, models } = config || {}
+  if (!bin) throw new ProviderError(provider, 'installation')
+  if (!models?.includes(model)) throw new ProviderError(provider, 'model')
   if (id && !uuid.test(id)) throw new InputError('Invalid thread. Use /fresh.')
   const args = []
   let dir,
@@ -201,14 +203,21 @@ export async function nativeRun(
     }
     if (id) args.push('--resume', id)
     if (model !== 'default') args.push('--model', model)
-    const raw = await invoke(bin, args, workspace, environment(driver), input, signal, start)
-    const result =
+    const { raw, code, diagnostic } = await invoke(bin, args, workspace, environment(driver), input, signal, start)
+    let result
+    try { result =
       driver === 'agy'
         ? raw
             .split(/\r?\n/)
             .map((line) => JSON.parse(line))
             .findLast((x) => x.event === 'result')?.result
         : JSON.parse(raw)
+    } catch { throw new ProviderError(provider, failureKind(diagnostic)) }
+    if (code !== 0 || result?.error || result?.is_error || (driver === 'agy' && result?.status !== 'SUCCESS') ||
+      (driver === 'claude' && result?.subtype && result.subtype !== 'success')) {
+      const kind = failureKind(result?.error || (result?.is_error ? result?.result : undefined))
+      throw new ProviderError(provider, kind !== 'unknown' ? kind : failureKind(diagnostic))
+    }
     const thread = driver === 'agy' ? result?.conversation_id : result?.session_id
     const text = driver === 'claude' ? result?.result : result?.response
     if (
@@ -230,18 +239,10 @@ export async function nativeRun(
     else
       for (const info of Object.values(result.stats?.models || {})) output.usage(info.tokens?.total)
     return output.result()
-  } catch {
+  } catch (error) {
     signal.throwIfAborted()
-    throw new InputError(
-      label +
-        ' could not finish. ' +
-        (driver === 'claude'
-          ? 'Check Claude Code access and /model.'
-          : driver === 'gemini'
-            ? 'Check the CLI login, workspace trust and /model.'
-            : 'Check the host login and /model.') +
-        (id ? ' Use /fresh if the thread is missing.' : ''),
-    )
+    if (error instanceof ProviderError) throw error
+    throw new ProviderError(provider, failureKind({ code: error.code }))
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
   }

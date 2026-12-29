@@ -2,7 +2,7 @@ import { terminate } from './process-control.js'
 import { launch } from './codex.js'
 import { createInterface } from 'node:readline'
 import { providerOutput } from './provider-output.js'
-import { CapacityError } from '../app/errors.js'
+import { CapacityError, ProviderError, failureKind, captureFailure } from '../app/errors.js'
 import { trackTokens } from './codex-usage.js'
 export async function runAgent(
   {
@@ -47,9 +47,13 @@ export async function runAgent(
   signal.throwIfAborted()
   const output = providerOutput(onEvent, { id })
   const usage = trackTokens(home, id, count => output.usage(count))
-  const child = start(args, workspace, home)
+  let child
+  try { child = start(args, workspace, home, { captureErrors: true }) }
+  catch (error) { throw new ProviderError('codex', failureKind(error), { workStarted: false }) }
+  const diagnostic = captureFailure(child)
+  let spawnCode
   const done = new Promise((resolve) => {
-    child.once('error', () => resolve(-1))
+    child.once('error', error => { spawnCode = error.code; resolve(-1) })
     child.once('close', resolve)
   })
   const cancel = () => {
@@ -62,16 +66,16 @@ export async function runAgent(
   usageTimer.unref?.()
   let started = false,
     completed = false
-  let quotaRejected = false, workStarted = false
+  let quotaRejected = false, workStarted = false, kind = 'unknown'
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       const event = JSON.parse(line)
       if (event.type.startsWith('item.')) workStarted = true
       // Only provider error events qualify. Never infer quota from assistant/tool text.
       if (event.type === 'error' || event.type === 'turn.failed') {
-        const message = event.message || event.error?.message || ''
-        if (/\b(?:you(?:'ve| have) hit your usage limit|usage limit (?:has been )?(?:reached|exceeded)|usage_limit_reached|insufficient_quota)\b/i.test(message))
-          quotaRejected = true
+        const classified = failureKind(event)
+        if (classified !== 'unknown') kind = classified
+        if (classified === 'quota') quotaRejected = true
       }
       if (event.type === 'thread.started' && event.thread_id) {
         output.thread(event.thread_id)
@@ -95,8 +99,13 @@ export async function runAgent(
     signal.throwIfAborted()
     const code = await done
     if (!completed && quotaRejected) throw new CapacityError(!workStarted)
-    if (code !== 0 || !started || !completed) throw Error('Incomplete turn')
+    if (code !== 0 || !started || !completed)
+      throw new ProviderError('codex', kind !== 'unknown' ? kind : failureKind(spawnCode || diagnostic()), { workStarted: workStarted || (!spawnCode && kind === 'unknown') })
     return output.result()
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof ProviderError) throw error
+    throw new ProviderError('codex', kind, { workStarted: true })
   } finally {
     clearInterval(usageTimer)
     signal.removeEventListener('abort', cancel)

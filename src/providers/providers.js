@@ -9,6 +9,7 @@ import { providerLabel } from '../storage/sessions.js'
 import { nativeRun, nativeTargets } from './native.js'
 import { runAgent } from './agent.js'
 import { providerOutput } from './provider-output.js'
+import { ProviderError, failureKind, captureFailure } from '../app/errors.js'
 
 export function executable() {
   return (
@@ -23,7 +24,7 @@ export async function openCode(
   { workspace, model, id, prompt, signal, onEvent, review = false },
   start = spawn,
 ) {
-  if (!model || !/^[\w.-]+\/[\w./#:-]+$/.test(model)) throw Error('Set OPENCODE_MODEL')
+  if (!model || !/^[\w.-]+\/[\w./#:-]+$/.test(model)) throw new ProviderError('opencode', 'model')
   const args = ['run', '--standalone', '--format', 'json', '--model', model]
   if (id) args.push('--session', id)
   if (review) args.push('--archived')
@@ -38,15 +39,18 @@ export async function openCode(
       : { '*': 'deny', read: 'allow', glob: 'allow', grep: 'allow', external_directory: 'deny' },
   })
   signal.throwIfAborted()
-  const child = start(executable(), args, {
+  let child
+  try { child = start(executable(), args, {
     cwd: workspace,
     env,
     windowsHide: true,
     detached: process.platform !== 'win32',
-    stdio: ['pipe', 'pipe', 'ignore'],
-  })
+    stdio: ['pipe', 'pipe', 'pipe'],
+  }) } catch (error) { throw new ProviderError('opencode', failureKind(error)) }
+  const diagnostic = captureFailure(child)
+  let spawnCode
   const done = new Promise((resolve) => {
-    child.once('error', () => resolve(-1))
+    child.once('error', error => { spawnCode = error.code; resolve(-1) })
     child.once('close', resolve)
   })
   const abort = () => {
@@ -62,7 +66,7 @@ export async function openCode(
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       const event = JSON.parse(line)
-      if (event.type === 'error') throw Error('OpenCode request failed')
+      if (event.type === 'error') throw new ProviderError('opencode', failureKind(event))
       if (event.sessionID) {
         if (thread && thread !== event.sessionID) throw Error('Unexpected OpenCode session')
         if (!thread) {
@@ -82,9 +86,13 @@ export async function openCode(
     }
     signal.throwIfAborted()
     if ((await done) !== 0 || !thread || !finished || !result.length)
-      throw Error('Incomplete OpenCode answer')
+      throw new ProviderError('opencode', failureKind(spawnCode || diagnostic()))
     if (result.some((t) => t.includes('｜DSML｜'))) throw Error('Malformed tool output')
     return output.result()
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof ProviderError) throw error
+    throw new ProviderError('opencode')
   } finally {
     signal.removeEventListener('abort', abort)
     if (child.exitCode === null) abort()
@@ -246,8 +254,8 @@ export async function reviewPanel(turn, evidence, adapters = providers) {
           },
         })
         return { label, model, ...parseReview(review.text) }
-      } catch {
-        return { label, model, verdict: 'incomplete', findings: [] }
+      } catch (error) {
+        return { label, model, verdict: 'incomplete', findings: [], failure: error instanceof ProviderError ? error.message : undefined }
       } finally {
         if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 4 }).catch(() => {})
       }
@@ -270,7 +278,7 @@ export async function reviewPanel(turn, evidence, adapters = providers) {
   if (!complete) rows.push('Review incomplete. Developer result preserved.')
   if (disagree) rows.push('Reviewers disagree. Inspect findings before editing.')
   results.forEach((r, i) =>
-    rows.push(i + 1 + '. ' + r.label + ' · ' + (r.model || 'unconfigured') + ' · ' + r.verdict),
+    rows.push(i + 1 + '. ' + r.label + ' · ' + (r.model || 'unconfigured') + ' · ' + r.verdict + (r.failure ? '\n' + r.failure : '')),
   )
   for (const { text, by } of merged.values())
     rows.push(

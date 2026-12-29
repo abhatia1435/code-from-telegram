@@ -115,7 +115,7 @@ You can use normal language. You do not need to memorize a command list.
 
 Pausing preserves the request, conversation and partial files; it does not undo completed actions. Approved workflows and project checks require Stop before changing execution settings.
 
-Results end with elapsed time and reported token use for that request. Earlier conversation usage is excluded. If no measurement exists, only elapsed time is shown. Progress updates stay in the working card; the completed reply shows the result. Separate alerts tell you when account capacity is getting low. A short message tells you when the bot switches accounts.
+Results end with elapsed time and reported token use for that request. The count includes input context, cached input and output across the task's model calls, so it can be much larger than the final answer. Earlier requests are excluded. Missing or zero measurements show elapsed time only. Progress updates stay in the working card; the completed reply shows the result. Separate alerts tell you when account capacity is getting low. A short message tells you when the bot switches accounts.
 
 ## Help and settings
 
@@ -169,7 +169,7 @@ Set `PROJECT_CHECKS='{"shop":"test"}'` for a trusted npm test script. Open `/che
 
 `/release` previews committed worktree changes. Draft pull requests require GitHub CLI authentication and a setting such as `GITHUB_DRAFTS='{"shop":{"repo":"owner/shop","base":"main"}}'`. Push the branch separately. The bot asks before creating a draft for an eligible private repository. You handle merging and publication.
 
-To connect a group, add the bot and send `/connect@YourBotUsername`. Approve additional groups through `/groups` in private chat. Inside each project topic, send `/link` and choose the existing conversation. The topic then shares that conversation and its saved context with your DM. Switching one topic does not change your DM selection. `/topics` shows the saved links.
+To connect a group, add the bot and send `/connect@YourBotUsername`. Approve additional groups through `/groups` in private chat. Inside each project topic, send `/link` and choose the existing conversation. The topic then shares that conversation and its saved context with your DM. Its provider buttons apply to the linked conversation, including when the setup menu is enabled. Switching one topic does not change your DM selection. `/topics` shows the saved links.
 
 Only the owner can issue commands, but group members can read replies. Linked topics accept ordinary messages from the owner. If Telegram privacy mode prevents those messages from reaching the bot, mention the bot or make it a group administrator. Unlinked topics keep their own conversations. Restore the bot database when changing hosts to retain links; fresh installations cannot discover old topic IDs automatically.
 
@@ -191,6 +191,12 @@ Some Linux containers block Codex's sandbox namespaces. For read-only tasks, `CF
 For a Railway migration, use `node deploy-railway.js --standby` to prepare a worker without starting Telegram polling. `CFT_GITHUB_REPOS='{"app":"owner/repo"}'` checks out missing projects; existing copies keep local changes. Private checkout can use a read-only, repository-scoped `CFT_GITHUB_TOKEN`. Sign in to assistants on the new host, stop the old poller, then enable the new one with `CFT_STANDBY=0`.
 
 For Codex sign-in issues, see the [authentication guide](https://developers.openai.com/codex/auth/). To import a desktop conversation, run `node snapshot.js` from that Codex session, review the saved `desktop.json`, then use `/desktop`.
+
+Provider failures name the assistant and explain the cause when enough evidence is available. Login errors point to reconnection; model errors point to `/model`; missing provider conversations point to `/fresh`. Starting fresh does not restore the old provider context. Codex account names appear only in private failure messages. Reconnect Codex through `/accounts` and `/login` in private; reconnect other assistants on the host.
+
+Rate limiting asks you to wait without declaring your account exhausted. Quota errors explain whether automatic switching was attempted. Connection errors suggest checking `/health` and provider status. Unrecognized failures say the cause is unknown. Raw provider diagnostics are not copied into Telegram. A task deadline is reported as **Timed out**, separately from your Stop action. Check partial changes before retrying; a failed task is not automatically replayed after work starts.
+
+Codex usage resets for every run, including follow-ups in the same conversation. The bot ignores unchanged metadata from the previous run, counts fresh measurements in full and avoids counting live usage twice when the final total arrives. If a provider omits usage, the bot cannot reconstruct it.
 
 </details>
 
