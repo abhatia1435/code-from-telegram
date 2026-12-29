@@ -421,3 +421,56 @@ for (const outcome of ['completed', 'failed', 'stopped', 'paused']) {
     }
   })
 }
+
+test('graceful restart preserves the task, measured usage and Resume control without replaying it', async () => {
+  const f = fixture()
+  f.add(1, 'Finish the saved work')
+  const done = f.queue.pump()
+  f.runs[0].turn.usage(321)
+  f.queue.shutdown()
+  await done
+  const saved = f.store.read('jobs').queue
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].held, true)
+  const receipt = f.store.read('deliveries').items[0]
+  assert.match(receipt.answer, /Paused for a host restart/)
+  assert.equal(receipt.keys[0][0].callback_data, '/resume ' + saved[0].resumeToken)
+  assert.equal(f.store.read(f.room).list[0].runs[0].tokens, 321)
+  let calls = 0
+  const restarted = taskQueue({ store: f.store, belongs: () => true, svc: {home:()=>'/test'}, send: async()=>{}, run: async turn => {
+    calls++; assert.equal(turn.request, 'Finish the saved work'); assert.equal(turn.continuing, true); return 'Completed after resume'
+  } })
+  await tick(); assert.equal(calls, 0)
+  assert.equal(restarted.resumeSession(f.room, 1, saved[0].resumeToken), true)
+  await tick(); assert.equal(calls, 1)
+  assert.equal(restarted.jobs.length, 0)
+  restarted.close(); f.store.close()
+})
+
+test('host restart never automatically resumes an approved task', async () => {
+  const f = fixture()
+  f.add(); const done = f.queue.pump()
+  // Model a workflow whose approval was consumed after execution started.
+  f.queue.jobs[0].approved = { token: 'consumed' }
+  f.queue.shutdown(); await done
+  assert.equal(f.queue.jobs.length, 0)
+  assert.match(f.store.read('deliveries').items[0].answer, /Interrupted by a host restart/)
+  assert.equal(f.store.read('deliveries').items[0].keys, undefined)
+  f.store.close()
+})
+
+test('a matching completed update produces one durable startup confirmation', async () => {
+  const {default: pkg} = await import('../package.json', {with:{type:'json'}})
+  const store = sessions(':memory:')
+  store.write('host-update', {status:'pending',version:pkg.version,commit:'tested-commit',room:'owner/1/0',direct:true,message:{chat:{id:1}}})
+  const sent=[]
+  const options={store,belongs:()=>true,send:async(_,text)=>sent.push(text)}
+  const first=taskQueue(options)
+  await tick(); first.close()
+  const second=taskQueue(options)
+  await tick(); second.close()
+  assert.equal(sent.length,1)
+  assert.match(sent[0],/Update installed/)
+  assert.equal(store.read('host-update').status,'announced')
+  store.close()
+})

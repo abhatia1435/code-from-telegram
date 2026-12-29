@@ -3,6 +3,7 @@ import { launch } from './codex.js'
 import { createInterface } from 'node:readline'
 import { providerOutput } from './provider-output.js'
 import { CapacityError } from '../app/errors.js'
+import { trackTokens } from './codex-usage.js'
 export async function runAgent(
   {
     workspace,
@@ -44,6 +45,8 @@ export async function runAgent(
   for (const path of images) args.push('--image', path)
   args.push('-')
   signal.throwIfAborted()
+  const output = providerOutput(onEvent, { id })
+  const usage = trackTokens(home, id, count => output.usage(count))
   const child = start(args, workspace, home)
   const done = new Promise((resolve) => {
     child.once('error', () => resolve(-1))
@@ -55,7 +58,8 @@ export async function runAgent(
   signal.addEventListener('abort', cancel, { once: true })
   child.stdin.on('error', () => {})
   child.stdin.end(prompt)
-  const output = providerOutput(onEvent, { id })
+  const usageTimer = setInterval(() => { if (!signal.aborted) usage.poll() }, 1000)
+  usageTimer.unref?.()
   let started = false,
     completed = false
   let quotaRejected = false, workStarted = false
@@ -71,6 +75,7 @@ export async function runAgent(
       }
       if (event.type === 'thread.started' && event.thread_id) {
         output.thread(event.thread_id)
+        usage.thread(event.thread_id)
         started = true
       }
       if (event.type === 'item.started') output.progress(event.item.type)
@@ -84,7 +89,7 @@ export async function runAgent(
         completed = true
         const u = event.usage
         if (Number.isFinite(u?.input_tokens) && Number.isFinite(u?.output_tokens))
-          output.usage(u.input_tokens + u.output_tokens)
+          usage.total(u.input_tokens + u.output_tokens)
       }
     }
     signal.throwIfAborted()
@@ -93,6 +98,7 @@ export async function runAgent(
     if (code !== 0 || !started || !completed) throw Error('Incomplete turn')
     return output.result()
   } finally {
+    clearInterval(usageTimer)
     signal.removeEventListener('abort', cancel)
     if (child.exitCode === null) cancel()
   }

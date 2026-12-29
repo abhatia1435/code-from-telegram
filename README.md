@@ -115,7 +115,7 @@ You can use normal language. You do not need to memorize a command list.
 
 Pausing preserves the request, conversation and partial files; it does not undo completed actions. Approved workflows and project checks require Stop before changing execution settings.
 
-Results end with elapsed time and reported token use. Separate alerts tell you when account capacity is getting low. A short message tells you when the bot switches accounts.
+Results end with elapsed time and reported token use for that request. Earlier conversation usage is excluded. If no measurement exists, only elapsed time is shown. Progress updates stay in the working card; the completed reply shows the result. Separate alerts tell you when account capacity is getting low. A short message tells you when the bot switches accounts.
 
 ## Help and settings
 
@@ -161,7 +161,7 @@ Set `WORKSPACE` to your projects' parent folder and add `PROJECTS='{"shop":"shop
 
 Up to five independent projects can run at once, even on the same login. Tasks sharing a conversation, provider thread or overlapping folder wait their turn. Use `/worktree` for a separate Git working copy when you need isolated changes. Account selection stays manual, and the queue holds up to 20 jobs.
 
-After a restart, interrupted tasks are marked stopped instead of being replayed. Use `/queue resume` for saved waiting work. Paused or recovered tasks do not block unrelated conversations. Completed replies that fail to send are saved and retried; `/queue` includes a **Retry replies** button when needed.
+After a host restart, ordinary private tasks are saved with a **Resume** button. Check partial changes before continuing. Approved workflows and checks require a fresh review. Nothing that already started is replayed automatically. Use `/queue resume` for other saved waiting work. Paused or recovered tasks do not block unrelated conversations. Completed replies that fail to send are saved and retried; `/queue` includes a **Retry replies** button when needed.
 
 Advanced mode adds `/team` for project roles and reviewers. A second assistant can review changes, with additional provider usage. Plans require approval before edits begin.
 

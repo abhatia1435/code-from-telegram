@@ -24,6 +24,7 @@ export const runtimeFiles = [
   "src/app/permissions.js",
   "src/app/errors.js",
   "src/providers/agent.js",
+  "src/providers/codex-usage.js",
   "src/providers/codex.js",
   "src/providers/native.js",
   "src/providers/providers.js",

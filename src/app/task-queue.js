@@ -7,6 +7,8 @@ import { btn, splitChoices } from '../telegram/ui.js'
 import { assigned, settings } from '../projects/team.js'
 import { showPlan } from './planning.js'
 import { InputError, CapacityError } from './errors.js'
+import { taskFooter } from '../telegram/telegram.js'
+import pkg from '../../package.json' with { type: 'json' }
 const nonce = () => randomBytes(8).toString('hex')
 
 // Count reported tokens across every room on the same project, regardless of provider.
@@ -45,6 +47,14 @@ function abortable(work, signal) {
 // Serialize shared sessions/workspaces; independent projects may share a login.
 export function taskQueue({ store, run, send, svc, progress, belongs }) {
   const deliveries = deliveryQueue({ store, send, belongs })
+  const update = store.read('host-update')
+  if (update.status === 'pending' && update.version === pkg.version && belongs(update)) {
+    if (!deliveries.items.some(item => item.updateId === update.commit))
+      deliveries.add({ ...update, updateId: update.commit,
+        answer: '**Update installed**\nVersion ' + pkg.version + ' is running. The update waited for completed replies before restarting.',
+      })
+    store.write('host-update', { ...update, status: 'announced' })
+  }
   const recovered = store.read('jobs').queue || []
   const jobs = recovered.filter((j) => {
     if (!j || j.started || j.check || !belongs(j)) return false
@@ -52,10 +62,32 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     return session && (!j.uid || session.uid === j.uid)
   })
   const persist = () => store.write('jobs', { queue: jobs })
+  function preserve(job) {
+    if (!job.direct || job.check || job.approved || typeof job.room !== 'string') return
+    const session = store.read(job.room).list?.[job.n - 1]
+    if (!session || (job.uid && session.uid !== job.uid)) return
+    let continuation = jobs.find(j => !j.started && j.continuing && j.room === job.room && j.n === job.n)
+    if (!continuation) {
+      continuation = { ...job, held: true, continuing: true, resumeToken: nonce() }
+      for (const key of ['started', 'jobId', 'cardId', 'startedAt', 'lastActiveAt', 'tokens']) delete continuation[key]
+      const index = jobs.findIndex(j => !j.started && j.room === job.room && j.n === job.n)
+      jobs.splice(index < 0 ? jobs.length : index, 0, continuation)
+    }
+    continuation.resumeToken ||= nonce()
+    if (job.cardId) continuation.pausedCard = { editId: job.cardId, message: job.message }
+    for (const waiting of jobs) if (!waiting.started && waiting.room === job.room && waiting.n === job.n) waiting.held = true
+    return continuation
+  }
   for (const job of recovered) {
     if (!job?.started || !belongs(job) || deliveries.items.some(item => item.jobId && item.jobId === job.jobId)) continue
+    const continuation = preserve(job)
     deliveries.add({ ...job, editId: job.cardId,
-      answer: '**Interrupted after restart**\nThis task was stopped when the host restarted. Check for partial changes before sending a follow-up.',
+      answer: continuation
+        ? '**Paused for a host restart**\nYour request is saved. Check any partial changes, then tap Resume to continue.'
+        : '**Interrupted by a host restart**\nCheck partial changes before starting this task again.',
+      keys: continuation ? [[btn('Resume', '/resume ' + continuation.resumeToken)]] : undefined,
+      ...(continuation ? { control: continuation.resumeToken } : {}),
+      footer: job.startedAt ? taskFooter(Math.max(0, (job.lastActiveAt || job.startedAt) - job.startedAt), job.tokens) : '',
     })
   }
   for (const job of jobs) if (!job.held) job.recovered = true
@@ -228,6 +260,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         return
       }
       job.started = true
+      job.startedAt = Date.now()
       job.jobId ||= nonce()
       persist()
       display = progress?.(
@@ -238,7 +271,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         '/stop ' + current.token,
         job.check,
         !job.check && !job.approved ? '/pause ' + current.token : undefined,
-        id => { job.cardId = id; persist() },
+        id => { job.cardId = id; job.lastActiveAt = Date.now(); persist() },
       )
       let answer, buttons, checked
       const started = Date.now()
@@ -250,6 +283,9 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         if (signal.aborted) return
         if (Number.isFinite(count) && count >= 0) {
           tokens = (tokens ?? 0) + count
+          job.tokens = tokens
+          job.lastActiveAt = Date.now()
+          persist()
           budget(store, job.profile, session.project, started).add(count)
         }
         display?.usage?.(count)
@@ -454,7 +490,7 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
           started,
           duration: Date.now() - started,
           provider,
-          outcome: current.pausing ? 'Paused' : signal.aborted ? 'Stopped' : outcome,
+          outcome: current.restarting ? 'Interrupted' : current.pausing ? 'Paused' : signal.aborted ? 'Stopped' : outcome,
           tokens,
           workflow: job.compact ? 'compact' : job.flow || 'solo',
         }
@@ -466,7 +502,11 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
         // job.continuing is persisted input context. Only this cancelled attempt
         // can be replaced by another attempt; a resumed worker has its own outcome.
         const pausedTask = current.pausing && !current.replaced
-        const finalAnswer = pausedTask
+        const finalAnswer = current.restarting
+          ? pausedTask
+            ? '**Paused for a host restart**\nYour request is saved. Check any partial changes, then tap Resume to continue.'
+            : '**Interrupted by a host restart**\nCheck partial changes before starting this task again.'
+          : pausedTask
           ? '**Paused**\nThe task is saved. Change settings or resume when ready.'
           : signal.aborted && current.replaced ? '**Continuing with updated settings**'
           : signal.aborted ? '**Stopped**\nCheck your files for partial changes.' : answer
@@ -527,8 +567,13 @@ export function taskQueue({ store, run, send, svc, progress, belongs }) {
     close: () => deliveries.close(),
     shutdown() {
       paused = true
-      for (const current of active.values()) {
-        current.pausing = false
+      for (const [job, current] of active) {
+        if (current.controller.signal.aborted) continue
+        const continuation = preserve(job)
+        current.restarting = true
+        current.pausing = Boolean(continuation)
+        current.resumeToken = continuation?.resumeToken
+        persist()
         current.controller.abort()
       }
       deliveries.close()

@@ -238,7 +238,8 @@ test('restart preserves session metadata and resumes only waiting work', async (
     state.list.map((s) => s.uid),
   )
   assert.ok(store.search(room, 'alpha history').has(1))
-  assert.equal(store.read('jobs').queue.length, 0)
+  assert.equal(store.read('jobs').queue.length, 1)
+  assert.equal(store.read('jobs').queue[0].held, true)
   store.close()
 })
 
@@ -407,7 +408,7 @@ test('FIFO uses latest thread id and never runs concurrent jobs', async () => {
   await first
   assert.equal(calls[1].id, 'abc')
 })
-test('restart pauses queued jobs and skips interrupted work', async () => {
+test('restart holds an interrupted task and its following requests until Resume', async () => {
   const store = sessions(':memory:')
   const room = 'test/1/0'
   store.write(room, { active: 1, list: [{ name: 'one' }] })
@@ -417,8 +418,14 @@ test('restart pauses queued jobs and skips interrupted work', async () => {
   await msg('hello', dm)
   assert.equal(turns.length, 0)
   await msg('/queue resume', dm)
-  assert.equal(turns.length, 1)
-  assert.equal(turns[0].request, 'next')
+  assert.equal(turns.length, 0)
+  const token = store.read('jobs').queue.find(j => j.resumeToken).resumeToken
+  await msg('/resume ' + token, dm)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(turns.length, 3)
+  assert.ok(turns[0].continuing)
+  assert.equal(turns[1].request, 'next')
+  assert.equal(turns[2].request, 'hello')
 })
 test('Codex threshold alerts deduplicate, reset and ignore unrelated buckets', async () => {
   const sent = [],

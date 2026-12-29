@@ -87,13 +87,13 @@ test('progress exposes only activity labels and keeps choice buttons', async () 
   }).progress({ chat: { id: 1 } }, 1, false, 'demo')
   for (const k of ['reasoning', 'command_execution', 'command_done', 'agent_message']) view.update(k)
   await view.finish('Done', [[{ text: 'ok', callback_data: '/menu' }]])
-  assert.equal(calls.at(-1).entities[0].type, 'expandable_blockquote')
-  assert.match(calls.at(-1).text, /Thinking\nWriting a reply\n\nDone/)
-  assert.doesNotMatch(calls.at(-1).text, /Running a command|Command completed/)
+  assert.match(calls.at(-1).text, /^Done/)
+  assert.doesNotMatch(calls.at(-1).text, /Thinking|Writing a reply|Running a command|Command completed/)
   assert.equal(calls.at(-1).reply_markup.inline_keyboard[0][0].text, 'ok')
 })
 
-test('quoted progress keeps only four short public updates and ignores tool payloads', async () => {
+test('quoted progress stays bounded while final replies contain only the result', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
   const calls = []
   const view = telegram(async (_, p) => {
     calls.push(p)
@@ -102,7 +102,9 @@ test('quoted progress keeps only four short public updates and ignores tool payl
   for (let i = 0; i < 6; i++) view.update('commentary', 'Update ' + i + '\n' + 'x'.repeat(200))
   for (const kind of ['command_execution', 'command_done', 'command_failed', 'file_change', 'files_done', 'mcp_tool_call'])
     view.update(kind, 'Tool payload')
-  await view.finish('Done')
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(4000)
+  await new Promise(resolve => setImmediate(resolve))
   const page = calls.at(-1)
   const quote = page.entities.find(e => e.type === 'expandable_blockquote')
   const rows = page.text.slice(quote.offset, quote.offset + quote.length).split('\n')
@@ -111,12 +113,14 @@ test('quoted progress keeps only four short public updates and ignores tool payl
   assert.match(rows[0], /^Update 2 /)
   assert.match(rows[3], /^Update 5 /)
   assert.doesNotMatch(page.text, /Tool payload|Update 0|Update 1/)
+  await view.finish('Done')
+  assert.doesNotMatch(calls.at(-1).text, /Update|Tool payload/)
 })
 
 test('task footer formats elapsed time and measured tokens', () => {
   assert.equal(taskFooter(134000, 922900), '2m 14s • 922.9K tokens')
   assert.equal(taskFooter(999, 0), '0s • 0 tokens')
-  assert.equal(taskFooter(1000), '1s • tokens unavailable')
+  assert.equal(taskFooter(1000), '1s')
 })
 
 test('all task pages contain only time and tokens, with no capacity lookup', async t => {
@@ -135,7 +139,7 @@ test('all task pages contain only time and tokens, with no capacity lookup', asy
   }
   const short = tg.progress({ chat: { id: 1 } }, 1)
   await short.finish('Done')
-  assert.match(calls.at(-1).text, /0s • tokens unavailable$/)
+  assert.match(calls.at(-1).text, /0s$/)
   const stopped = tg.progress({ chat: { id: 1 } }, 1)
   await stopped.stop()
   assert.doesNotMatch(calls.at(-1).text, /Capacity|remaining/)

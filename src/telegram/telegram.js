@@ -4,10 +4,8 @@ export function taskFooter(elapsed, tokens) {
   const seconds = Math.max(0, Math.floor(elapsed / 1000))
   const duration =
     seconds >= 60 ? Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's' : seconds + 's'
-  const count =
-    tokens == null
-      ? 'tokens unavailable'
-      : (tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'K' : String(tokens)) + ' tokens'
+  if (!Number.isFinite(tokens) || tokens < 0) return duration
+  const count = (tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'K' : String(tokens)) + ' tokens'
   return duration + ' • ' + count
 }
 
@@ -156,7 +154,7 @@ export function telegram(api) {
       const elapsed = Date.now() - start
       terminal = {
         editId: card,
-        answer: (trail.length ? activity().trimStart() + '\n\n' : '') + answer,
+        answer,
         keys,
         footer: check && tokens === null ? Math.ceil(elapsed / 1000) + 's · Checks' : taskFooter(elapsed, tokens),
       }
